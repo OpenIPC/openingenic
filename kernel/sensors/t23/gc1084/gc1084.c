@@ -180,7 +180,9 @@ struct tx_isp_sensor_attribute gc1084_attr={
 	.total_width = 2222,
 	.total_height = 750,
 	.max_integration_time = 750 - 4,
-	.one_line_expr_in_us = 22,
+	/* 2222 / 49.995 MHz = 44.4 us; H20240222a says 22, the H20221126a
+	 * a Vstarcam T23 ships says 44 (2200 / 49.5 MHz) */
+	.one_line_expr_in_us = 44,
 	.integration_time_apply_delay = 2,
 	.again_apply_delay = 2,
 	.dgain_apply_delay = 0,
