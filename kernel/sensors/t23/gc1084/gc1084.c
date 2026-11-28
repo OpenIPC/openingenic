@@ -456,7 +456,7 @@ static int gc1084_set_expo(struct tx_isp_subdev *sd, int value)
 	ret += gc1084_write(sd, 0x0d03, (unsigned char)((it >> 8) & 0xff));
 	ret += gc1084_write(sd, 0x0d04, (unsigned char)(it & 0xff));
 	if (0 != ret)
-		ISP_ERROR("%s reg write err!!\n");
+		ISP_ERROR("%s reg write err!!\n", __func__);
 
 	return ret;
 }
@@ -531,6 +531,7 @@ static int gc1084_s_stream(struct tx_isp_subdev *sd, int enable)
 			ret = gc1084_write_array(sd, gc1084_stream_on_mipi);
 		} else {
 			ISP_ERROR("Don't support this Sensor Data interface\n");
+			ret = -EINVAL;
 		}
 		ISP_WARNING("gc1084 stream on\n");
 
@@ -540,6 +541,7 @@ static int gc1084_s_stream(struct tx_isp_subdev *sd, int enable)
 			ret = gc1084_write_array(sd, gc1084_stream_off_mipi);
 		}else{
 			ISP_ERROR("Don't support this Sensor Data interface\n");
+			ret = -EINVAL;
 		}
 		ISP_WARNING("gc1084 stream off\n");
 	}
@@ -557,6 +559,10 @@ static int gc1084_set_fps(struct tx_isp_subdev *sd, int fps)
 	unsigned int newformat = 0; //the format is 24.8
 	int ret = 0;
 
+	if (!(fps >> 16) || !(fps & 0xffff)) {
+		ISP_ERROR("warn: fps(%d) no in range\n", fps);
+		return -EINVAL;
+	}
 	newformat = (((fps >> 16) / (fps & 0xffff)) << 8) + ((((fps >> 16) % (fps & 0xffff)) << 8) / (fps & 0xffff));
 	if(newformat > (SENSOR_OUTPUT_MAX_FPS << 8) || newformat < (SENSOR_OUTPUT_MIN_FPS << 8)) {
 		ISP_ERROR("warn: fps(%d) no in range\n", fps);
@@ -718,6 +724,7 @@ static int gc1084_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, v
 
 		}else{
 			ISP_ERROR("Don't support this Sensor Data interface\n");
+			ret = -1;
 		}
 		break;
 	case TX_ISP_EVENT_SENSOR_FINISH_CHANGE:
@@ -843,19 +850,28 @@ static int gc1084_probe(struct i2c_client *client, const struct i2c_device_id *i
 		struct clk *clka = NULL;
 		struct clk *clkm = NULL;
 
+		/* without either PLL, keep cgu_cim's parent and only set the rate */
 		clka = clk_get(NULL, "sclka");
 		clkm = clk_get(NULL, "mpll");
-		arate = clk_get_rate(clka);
-		mrate = clk_get_rate(clkm);
-		if ((arate % want_rate) && (mrate % want_rate)) {
-			arate -= arate % want_rate;
-			clk_set_rate(clka, arate);
-			clk_set_parent(sensor->mclk, clka);
-		} else if (!(arate % want_rate)) {
-			clk_set_parent(sensor->mclk, clka);
-		} else if (!(mrate % want_rate)) {
-			clk_set_parent(sensor->mclk, clkm);
+		if (!IS_ERR(clka) && !IS_ERR(clkm)) {
+			arate = clk_get_rate(clka);
+			mrate = clk_get_rate(clkm);
+			if ((arate % want_rate) && (mrate % want_rate)) {
+				arate -= arate % want_rate;
+				clk_set_rate(clka, arate);
+				clk_set_parent(sensor->mclk, clka);
+			} else if (!(arate % want_rate)) {
+				clk_set_parent(sensor->mclk, clka);
+			} else if (!(mrate % want_rate)) {
+				clk_set_parent(sensor->mclk, clkm);
+			}
+		} else {
+			ISP_WARNING("gc1084: no sclka or mpll, MCLK keeps its parent\n");
 		}
+		if (!IS_ERR(clka))
+			clk_put(clka);
+		if (!IS_ERR(clkm))
+			clk_put(clkm);
 		private_clk_set_rate(sensor->mclk, want_rate);
 		private_clk_enable(sensor->mclk);
 	}
