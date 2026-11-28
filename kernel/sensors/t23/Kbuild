@@ -1,3 +1,4 @@
+include $(src)/sensors/$(SOC)/gc1084/Kbuild
 include $(src)/sensors/$(SOC)/gc2053/Kbuild
 include $(src)/sensors/$(SOC)/imx327/Kbuild
 include $(src)/sensors/$(SOC)/jxf23/Kbuild
