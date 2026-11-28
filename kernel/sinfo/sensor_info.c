@@ -125,6 +125,10 @@ SENSOR_INFO_T g_sinfo[] =
 	{"gc1064", 0x3c,  "cgu_cim", 24000000, {0x10, 0x24}, 1, {0xf0, 0xf1}, 1, 2, NULL},
 	{"gc2023", 0x37,  "cgu_cim", 24000000, {0x20, 0x23}, 1, {0xf0, 0xf1}, 1, 2, NULL},
 	{"gc2033", 0x37,  "cgu_cim", 24000000, {0x20, 0x33}, 1, {0xf0, 0xf1}, 1, 2, NULL},
+	/* gc1084 sends a two-byte register address; probe it after the
+	 * one-byte gc2023/gc2033 at the same address, so it cannot write
+	 * their register 0x03 before they are matched */
+	{"gc1084", 0x37,  "cgu_cim", 24000000, {0x10, 0x84}, 1, {0x03f0, 0x03f1}, 2, 2, NULL},
 	{"gc2083", 0x37,  "cgu_cim", 24000000, {0x20, 0x83}, 1, {0x3f0, 0x3f1}, 2, 2, NULL},
 	{"gc4023", 0x21,  "cgu_cim", 24000000, {0x40, 0x23}, 1, {0x03f0, 0x03f1}, 2, 2, NULL},
 	{"gc4023", 0x29,  "cgu_cim", 24000000, {0x40, 0x23}, 1, {0x03f0, 0x03f1}, 2, 2, NULL},
