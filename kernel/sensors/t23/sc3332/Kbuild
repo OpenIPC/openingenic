@@ -1,0 +1,12 @@
+MODULE_NAME := sensor_sc3332_$(SOC)
+OUT := $(MODULE_NAME)
+
+DIR=sensors/$(SOC)/sc3332
+
+SRCS := $(DIR)/sc3332.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
