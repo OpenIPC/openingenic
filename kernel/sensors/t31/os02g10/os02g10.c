@@ -714,38 +714,25 @@ static int os02g10_st(struct tx_isp_subdev *sd, int enable)
 	return 0;
 }
 
+/*
+ * P1:0x3F is [1] flip, [0] mirror, 0x00 the picture the right way round (as
+ * the HiSilicon and SigmaStar drivers for this sensor have it). The T31 ISP
+ * mirrors in its own scaler even when the sensor flips (shvflip), and hands
+ * the sensor the whole mode, so the sensor takes the flip only: mirroring here
+ * as well cancelled the ISP's, and the old inverted mirror bit then left the
+ * picture mirrored in every orientation.
+ */
 static int os02g10_set_vflip(struct tx_isp_subdev *sd, int enable)
 {
 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
+	unsigned char val = enable & 0x2;
 	int ret = 0;
-	unsigned char val = 0x01;
 
-	ret = os02g10_write(sd, 0xfd, 0x01);
-
-	val &= 0xfc;
-	val |= enable;
-	if(enable & 0x1)
-		val &= 0xfe;
-	else
-		val |= 0x1;
-
-	switch(enable){
-	case 0:
-		sensor->video.mbus.code = V4L2_MBUS_FMT_SGBRG10_1X10;
-		break;
-	case 1:
-		sensor->video.mbus.code = V4L2_MBUS_FMT_SBGGR10_1X10;
-		break;
-	case 2:
-		sensor->video.mbus.code = V4L2_MBUS_FMT_SRGGB10_1X10;
-		break;
-	case 3:
-		sensor->video.mbus.code = V4L2_MBUS_FMT_SGRBG10_1X10;
-		break;
-	default:
-		ISP_ERROR("Sensor Can Not Support This HV flip mode!!!\n");
-	}
+	/* Bayer order of the readout: the flip moves it a row */
+	sensor->video.mbus.code = val ? V4L2_MBUS_FMT_SGRBG10_1X10
+				      : V4L2_MBUS_FMT_SBGGR10_1X10;
 	sensor->video.mbus_change = 1;
+	ret += os02g10_write(sd, 0xfd, 0x01);
 	ret += os02g10_write(sd, 0x3f, val);
 	ret += os02g10_write(sd, 0x01, 0x01);
 
