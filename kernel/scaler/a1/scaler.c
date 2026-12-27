@@ -117,6 +117,7 @@ struct scaler {
 	/* the unit at work, 0 for none */
 	unsigned int unit;
 	spinlock_t unit_lock;
+	u32 status;
 };
 
 struct scaler_ctx {
@@ -340,10 +341,18 @@ static irqreturn_t scaler_irq(int irq, void *data)
 
 	if (!scaler_take_unit(scaler, &status))
 		return status ? IRQ_HANDLED : IRQ_NONE;
+	scaler->status = status;
 
-	cancel_delayed_work(&scaler->timeout);
-	scaler_finish(scaler, status & AIP_STATUS_DONE ? VB2_BUF_STATE_DONE :
-							 VB2_BUF_STATE_ERROR);
+	return IRQ_WAKE_THREAD;
+}
+
+static irqreturn_t scaler_irq_thread(int irq, void *data)
+{
+	struct scaler *scaler = data;
+
+	cancel_delayed_work_sync(&scaler->timeout);
+	scaler_finish(scaler, scaler->status & AIP_STATUS_DONE ?
+			      VB2_BUF_STATE_DONE : VB2_BUF_STATE_ERROR);
 
 	return IRQ_HANDLED;
 }
@@ -750,8 +759,9 @@ static int scaler_probe(struct platform_device *pdev)
 		irq = platform_get_irq_byname(pdev, irqs[i]);
 		if (irq < 0)
 			return irq;
-		ret = devm_request_irq(dev, irq, scaler_irq, 0, dev_name(dev),
-				       scaler);
+		ret = devm_request_threaded_irq(dev, irq, scaler_irq,
+						scaler_irq_thread, IRQF_ONESHOT,
+						dev_name(dev), scaler);
 		if (ret)
 			return ret;
 	}
