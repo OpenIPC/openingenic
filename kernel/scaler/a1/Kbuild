@@ -1,0 +1,2 @@
+obj-m += scaler-a1.o
+scaler-a1-objs := scaler/a1/scaler.o
