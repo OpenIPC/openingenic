@@ -55,7 +55,7 @@ struct job {
 	} refs[DPB_MAX];
 	unsigned int num_refs;
 	bool missing;
-	int32_t poc;
+	int32_t poc, poc_top;
 	/* H.264: the initial B lists, as entries of refs[] */
 	uint8_t init_b[2][DPB_MAX];
 	unsigned int num_init_b;
@@ -65,6 +65,7 @@ struct job {
 	uint32_t stream, stream_size;	/* the buffer */
 	uint32_t stream_len;		/* the slices, at its start */
 	uint32_t tables;
+	uint32_t edges;			/* H.265: between tile columns */
 	uint32_t out, out_width, out_height, out_stride;
 };
 
@@ -119,7 +120,7 @@ struct a1_dec {
 	/* the parameter sets since the last picture, see stream_close() */
 	uint8_t params[PARAMS_MAX];
 	uint32_t params_len;
-	struct vc_buf tables;
+	struct vc_buf tables, edges;
 
 	/* H.264 picture order and numbers */
 	int32_t prev_poc_msb;
@@ -144,6 +145,7 @@ struct a1_dec {
 int vc_check_id(int vc, bool any);
 void vc_layout_h264(struct layout *l, uint32_t width, uint32_t height);
 void vc_layout_h265(struct layout *l, uint32_t width, uint32_t height);
+uint32_t vc_edges_size(uint32_t height, unsigned int cols);
 void vc_setup_h264(struct a1_dec *dec, const struct job *job);
 void vc_setup_h265(struct a1_dec *dec, const struct job *job,
 		   const struct h265_pps *pps);

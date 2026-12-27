@@ -96,7 +96,7 @@ def zigzag(n):
     out = []
     for s in range(2 * n - 1):
         d = [(s - x, x) for x in range(n) if 0 <= s - x < n]
-        out += d if s % 2 else d[::-1]
+        out += d[::-1] if s % 2 else d
     return out  # (row, column)
 
 
@@ -387,16 +387,18 @@ class Checker:
         want = {k: self.field(regs, k) for k in keep}
         want.update({
             'DEC_CLK_GATE_E': 1, 'DEC_OUT_EC_BYPASS': 1, 'START_CODE_E': 1,
-            'APF_THRESHOLD': 8, 'DEC_BUSWIDTH': 2, 'DEC_MAX_BURST': 16,
-            'DEC_AXI_RD_ID': 16, 'TIMEOUT_CYCLES': 0x5000000,
+            'APF_THRESHOLD': 1, 'DEC_BUSWIDTH': 2, 'DEC_MAX_BURST': 16,
+            'MAX_READS': 64, 'MAX_WRITES': 64, 'BUFFER_EMPTY_INT_E': 1,
+            'DEC_AXI_RD_ID': 0, 'TIMEOUT_CYCLES': 0x5000000,
             'TIMEOUT_OVERRIDE_E': 1, 'EXT_TIMEOUT_CYCLES': 0x5000000,
             'EXT_TIMEOUT_OVERRIDE_E': 1, 'STRM_START_BIT': 0,
             'PIC_WIDTH_4X4': w // 4, 'PIC_HEIGHT_4X4': h // 4,
             'PP_OUT_Y_STRIDE': stride, 'PP_OUT_C_STRIDE': stride,
             'PP_OUT_CH_BASE_U_LSB': want['PP_OUT_LU_BASE_U_LSB'] + stride * h,
         })
-        pp = {'PP_OUT_E_U': 1, 'PP_IN_FORMAT_U': 1, 'PP_OUT_FORMAT_U': 3,
-              'PP_IN_WIDTH_U': vis_w, 'PP_IN_HEIGHT_U': h,
+        pp = {'PP_OUT_E_U': 1, 'PP_IN_FORMAT_U': 1, 'PP_OUT_FORMAT_U': 0,
+              'PP_IN_WIDTH_U': vis_w // 2, 'PP_IN_HEIGHT_U': h // 2,
+              'PP_RATIO_X': 1, 'PP_RATIO_Y': 1,
               'PP_OUT_WIDTH_U': vis_w, 'PP_OUT_HEIGHT_U': h}
         for name in pp:
             self.table.setdefault(name, FIELDS['h265'][name])
@@ -443,13 +445,13 @@ def check_h264(nals, runs, ck):
             mark = (last if last is not None else nal.pos('slice_qp_delta')) - \
                 nal.pos(first)
 
-        stride = up(w * 4, 128)
+        stride = w * 4
         luma = up(stride * hh // 4, 128)
         mv = up(luma + stride * hh // 8, 128) + 128
         cur = ck.field(regs, 'DEC_OUT_YBASE_LSB')
         want.update({
-            'DEC_MODE': 15, 'DEC_TAB_SWAP': 3, 'BUFFER_EMPTY_INT_E': 1,
-            'PICORD_COUNT_E': 1, 'PIC_TOPFIELD_E': 1,
+            'DEC_MODE': 15, 'DEC_TAB_SWAP': 3, 'TILED_REFS_E': 1,
+            'LIST_E': 1, 'PICORD_COUNT_E': 1, 'PIC_TOPFIELD_E': 1,
             'WRITE_MVS_E': h['ref_idc'] != 0,
             'PRED_BC_TAP_0_0': 1, 'PRED_BC_TAP_0_1': -5, 'PRED_BC_TAP_0_2': 20,
             'MIN_CB_SIZE': 3, 'MAX_CB_SIZE': 4, 'PIC_WIDTH_IN_CBS': w // 8,
@@ -487,8 +489,10 @@ def check_h264(nals, runs, ck):
             base = cur if not r else r.surface
             if r and base is None:
                 base = real[-1] if real else cur
-            want['REFER%d_YBASE_LSB' % i] = base
-            want['REFER%d_CBASE_LSB' % i] = base + luma
+            closer = bool(r) and not r.missing and \
+                abs(r.top - top) < abs(r.bottom - top)
+            want['REFER%d_YBASE_LSB' % i] = base + closer
+            want['REFER%d_CBASE_LSB' % i] = base + luma + closer
             want['REFER%d_DBASE_LSB' % i] = base + mv
             want['REFER%d_NBR' % i] = 0 if not r else r.idx if r.long else r.num
             want['PINIT_RLIST_F%d' % i] = i
@@ -512,7 +516,7 @@ def check_h264(nals, runs, ck):
         raw = b''
         for l in lists or []:
             size = 4 if len(l) == 16 else 8
-            raw += scale(bytes(l[y * size + x] for y, x in zigzag(size)))
+            raw += scale(bytes(l))
         if tables[3824:] != raw.ljust(272, b'\0'):
             ck.fail('picture %d: the scaling lists' % n)
         if hashlib.sha256(tables[:3680]).hexdigest() != CABAC:
@@ -778,7 +782,7 @@ def check_h265(nals, runs, ck):
             'FILT_SLICE_BORDER': pps.get(
                 'pps_loop_filter_across_slices_enabled_flag'),
             'FILT_TILE_BORDER': pps.get(
-                'loop_filter_across_tiles_enabled_flag', 1),
+                'loop_filter_across_tiles_enabled_flag'),
             'FILT_CTRL_PRES': pps.get('deblocking_filter_control_present_flag'),
             'FILT_OVERRIDE_E': pps.get('deblocking_filter_override_enabled_flag'),
             'FILTERING_DIS': pps.get('pps_deblocking_filter_disabled_flag'),
@@ -789,9 +793,9 @@ def check_h265(nals, runs, ck):
             'NUM_TILE_ROWS': pps.get('num_tile_rows_minus1') + 1,
             'ENTR_CODE_SYNCH_E': pps.get('entropy_coding_sync_enabled_flag'),
             'REF_FRAMES': max(1, len(entries)),
-            'REFER_LTERM_E': sum(1 << 31 - i for i, p in enumerate(entries)
+            'REFER_LTERM_E': sum(1 << 15 - i for i, p in enumerate(entries)
                                  if p in lt),
-            'DEC_OUT_Y_STRIDE': up(w, 4) * 4, 'DEC_OUT_C_STRIDE': up(w, 4) * 4,
+            'DEC_OUT_Y_STRIDE': up(w * 4, 64), 'DEC_OUT_C_STRIDE': up(w * 4, 64),
             'TILE_BASE_LSB': ck.field(regs, 'TILE_BASE_LSB'),
             'SCALE_LIST_BASE_LSB': ck.field(regs, 'TILE_BASE_LSB') + 2048,
             'SCALING_LIST_E': sps.get('scaling_list_enabled_flag'),
@@ -803,6 +807,13 @@ def check_h265(nals, runs, ck):
                 'MIN_PCM_SIZE': min_pcm, 'MAX_PCM_SIZE': min_pcm +
                 sps.get('log2_diff_max_min_pcm_luma_coding_block_size'),
                 'PCM_FILT_DISABLE': sps.get('pcm_loop_filter_disabled_flag')})
+        cols = pps.get('num_tile_columns_minus1') + 1
+        if cols > 1:
+            lines = up(h, 64) * (cols - 1)
+            edges = ck.field(regs, 'TILE_FILTER_BASE_LSB')
+            want.update({'TILE_FILTER_BASE_LSB': edges,
+                         'TILE_BSD_BASE_LSB': edges + lines * 8,
+                         'TILE_SAO_BASE_LSB': edges + lines * 12})
         for part, add in off.items():
             want['DEC_OUT_%s_LSB' % part] = cur + add
         for i in range(16):
@@ -819,10 +830,21 @@ def check_h265(nals, runs, ck):
         ck.compare(n, regs, want)
 
         cw, ch = (w + (1 << ctb) - 1) >> ctb, (h + (1 << ctb) - 1) >> ctb
-        rows = pps.get('num_tile_rows_minus1') + 1
-        bounds = [ch * i // rows for i in range(rows + 1)]
-        tiles = b''.join(struct.pack('<HH', cw, b - a)
-                         for a, b in zip(bounds, bounds[1:]))
+        sizes = []
+        for num, all_, name in ((cols, cw, 'column_width'),
+                                (pps.get('num_tile_rows_minus1') + 1, ch,
+                                 'row_height')):
+            if num == 1 or pps.get('uniform_spacing_flag'):
+                bounds = [all_ * i // num for i in range(num + 1)]
+            else:
+                bounds = [0]
+                for i in range(num - 1):
+                    bounds.append(bounds[-1] + 1 +
+                                  pps.get('%s_minus1[%d]' % (name, i)))
+                bounds.append(all_)
+            sizes.append([b - a for a, b in zip(bounds, bounds[1:])])
+        tiles = b''.join(struct.pack('<HH', x, y)
+                         for y in sizes[1] for x in sizes[0])
         if tables[:len(tiles)] != tiles:
             ck.fail('picture %d: the tile sizes' % n)
         if sps.get('scaling_list_enabled_flag') and \

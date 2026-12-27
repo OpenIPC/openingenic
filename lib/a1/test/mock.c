@@ -155,13 +155,15 @@ int dev_vc_run(int vc, uint32_t r[VC_REGS])
 	bool h265 = r[3] >> 27 == 12;
 	uint32_t unit = h265 ? 1 << (r[12] >> 13 & 7) : 8;
 	uint32_t w = (r[4] >> 19) * unit, h = (r[4] >> 6 & 0x1fff) * unit;
-	uint32_t luma, mv, table = 0;
+	uint32_t luma, mv, table = 0, cols, edge;
 	uint32_t in_w = r[331] >> 16, in_h = r[331] & 0xffff;
 	uint32_t stride = r[329] >> 16;
 	unsigned int i;
 
 	mock_runs++;
 	/* output as the core makes it: the width may be cut off, not the height */
+	in_w *= 2;
+	in_h *= 2;
 	if (!w || !h || !in_w || in_w > w || in_h != h ||
 	    r[332] != (in_w << 16 | in_h) || stride < in_w ||
 	    (r[329] & 0xffff) != stride) {
@@ -169,11 +171,11 @@ int dev_vc_run(int vc, uint32_t r[VC_REGS])
 		abort();
 	}
 	if (h265) {
-		luma = ALIGN(w, 4) * 4;
+		luma = ALIGN(w * 4, 64);
 		mv = ALIGN(w, 16) / 16 * (ALIGN(h, 16) / 16) * 16;
 		table = ALIGN(w, 64) * ALIGN(h, 64) / 64;
 	} else {
-		luma = ALIGN(w * 4, 128);
+		luma = w * 4;
 		mv = w / 16 * (h / 16) * 80;
 	}
 	if (r[3] >> 27 != (h265 ? 12 : 15) || r[314] != (luma << 16 | luma))
@@ -182,6 +184,12 @@ int dev_vc_run(int vc, uint32_t r[VC_REGS])
 	for (i = 0; i < 17; i++) {
 		uint32_t y = r[65 + i * 2], c = r[99 + i * 2];
 		uint32_t m = r[133 + i * 2];
+
+		/* H.264: which field is closer */
+		if (!h265 && i && (y & 1) == (c & 1)) {
+			y &= ~1;
+			c &= ~1;
+		}
 
 		check(vc, "luma", y, luma);
 		check(vc, "chroma", c, luma / 2);
@@ -211,6 +219,16 @@ int dev_vc_run(int vc, uint32_t r[VC_REGS])
 	if (h265) {
 		check(vc, "tiles", r[167], 22 * 4);
 		check(vc, "scaling", r[171], 1008);
+		cols = r[10] >> 17 & 127;
+		if (cols > 1) {
+			edge = ALIGN(h, 64) * (cols - 1);
+			check(vc, "tile filter", r[179], edge * 60);
+			if (r[183] != r[179] + edge * 8 ||
+			    r[181] != r[183] + edge * 4)
+				abort();
+		} else if (r[179] | r[181] | r[183]) {
+			abort();
+		}
 	} else {
 		check(vc, "tables", r[175], 4096);
 	}

@@ -294,6 +294,10 @@ def h265():
 
     b = Bits()
     extra, output, rows = r.randrange(3), flag(), r.randrange(1, 4)
+    cols, even = r.randrange(1, 4), flag()
+    # what the picture has at least, for tiles of one block and a rest
+    if ctb == 6 and w < 600:
+        cols = min(cols, 2)
     b.u(16, 0x4401), b.ue(0), b.ue(0), b.u(1, flag()), b.u(1, output)
     b.u(3, extra), b.u(1, flag()), b.u(1, flag())
     l0 = r.randrange(4)
@@ -305,9 +309,14 @@ def h265():
         b.ue(r.randrange(ctb - 2))
     b.se(r.randrange(-12, 13)), b.se(r.randrange(-12, 13)), b.u(1, flag())
     b.u(1, 0), b.u(1, 0), b.u(1, flag())
-    b.u(1, rows > 1), b.u(1, 0)
-    if rows > 1:
-        b.ue(0), b.ue(rows - 1), b.u(1, 1), b.u(1, flag())
+    tiles = rows > 1 or cols > 1
+    b.u(1, tiles), b.u(1, 0)
+    if tiles:
+        b.ue(cols - 1), b.ue(rows - 1), b.u(1, even)
+        if not even:
+            for _ in range(cols - 1 + rows - 1):
+                b.ue(r.randrange(2) if ctb < 6 else 0)
+        b.u(1, flag())
     b.u(1, flag())
     b.u(1, 1), b.u(1, flag())
     off = flag()

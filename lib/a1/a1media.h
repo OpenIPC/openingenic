@@ -70,7 +70,7 @@ void a1_frame_unmap(struct a1_frame *frame);
 
 enum a1_codec {
 	A1_H264,		/* 8 bit 4:2:0, frames only, no FMO/ASO */
-	A1_H265,		/* Main, no tile columns */
+	A1_H265,		/* Main */
 };
 
 /* Output in decoding order at once: for streams without reordering */

@@ -391,6 +391,15 @@ static void job_add_ref(struct job *job, const struct picture *pic)
 	job->num_refs++;
 }
 
+static int dec_get_edges(struct a1_dec *dec, uint32_t size)
+{
+	if (size <= dec->edges.size)
+		return 0;
+	vc_buf_free(dec, &dec->edges);
+
+	return vc_buf_alloc(dec, &dec->edges, size, false);
+}
+
 static int dec_run(struct a1_dec *dec, struct job *job, struct picture *pic,
 		   const struct h265_pps *pps, bool key)
 {
@@ -401,6 +410,12 @@ static int dec_run(struct a1_dec *dec, struct job *job, struct picture *pic,
 
 	if (!dec->tables.size) {
 		ret = vc_buf_alloc(dec, &dec->tables, TABLES_SIZE, true);
+		if (ret)
+			return ret;
+	}
+	if (pps && pps->num_cols > 1) {
+		ret = dec_get_edges(dec, vc_edges_size(dec->coded_height,
+						       pps->num_cols));
 		if (ret)
 			return ret;
 	}
@@ -434,11 +449,13 @@ static int dec_run(struct a1_dec *dec, struct job *job, struct picture *pic,
 	dec->pending_damaged |= job->missing;
 
 	job->poc = pic->poc;
+	job->poc_top = pic->poc_top;
 	job->surface = pic->surface->buf.addr;
 	job->stream = dec->stream.addr;
 	job->stream_size = dec->stream.size;
 	job->stream_len = dec->stream_len;
 	job->tables = dec->tables.addr;
+	job->edges = dec->edges.addr;
 	job->out = pic->frame->addr;
 	job->out_width = dec->x + dec->width;
 	job->out_height = dec->coded_height;
@@ -918,9 +935,6 @@ static int h265_begin(struct a1_dec *dec)
 	    pps->log2_parallel_merge > sps->log2_ctb ||
 	    !h265_tile_sizes(sps, pps, cols, rows))
 		return -EBADMSG;
-	/* where the core keeps what it needs across columns is not known */
-	if (pps->num_cols > 1)
-		return -EOPNOTSUPP;
 	same = !memcmp(sps, &dec->h265_sps, sizeof(*sps));
 	if (dec->started && !same && !irap)
 		dec->started = false;
@@ -1315,6 +1329,7 @@ void a1_dec_close(struct a1_dec *dec)
 	dec_free_surfaces(dec);
 	vc_buf_free(dec, &dec->stream);
 	vc_buf_free(dec, &dec->tables);
+	vc_buf_free(dec, &dec->edges);
 	pool_destroy(dec->pool);
 	close(dec->vc);
 	for (i = 0; i < H264_MAX_SPS; i++)
