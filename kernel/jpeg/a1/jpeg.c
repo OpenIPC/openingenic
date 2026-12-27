@@ -686,43 +686,57 @@ static bool jpeg_alloc_stream(struct jpeg_ctx *ctx, size_t size)
 }
 
 /* The scan from its own start, its EOI, and zeros for all it may lack */
-static bool jpeg_load_stream(struct jpeg_ctx *ctx, struct vb2_buffer *vb)
+static bool jpeg_copy_scan(struct jpeg_ctx *ctx, const u8 *buf, size_t size)
 {
 	struct jpeg_header *hdr = &ctx->jpeg->header;
 	struct v4l2_pix_format *dst = &ctx->pix[JPEG_DST];
-	size_t size = vb2_get_plane_payload(vb, 0);
-	const u8 *buf = vb2_plane_vaddr(vb, 0);
 	size_t pad, used;
 	u8 *stream;
 
-	if (!buf || size > ctx->pix[JPEG_SRC].sizeimage ||
-	    !jpeg_parse_header(hdr, buf, size) ||
+	if (!jpeg_parse_header(hdr, buf, size) ||
 	    hdr->width != ctx->pix[JPEG_SRC].width ||
 	    hdr->height != ctx->pix[JPEG_SRC].height)
 		return false;
 
-	size -= hdr->size;
+	buf += hdr->size;
+	size = jpeg_scan_size(buf, size - hdr->size);
 	pad = jpeg_zero_pad(hdr, dst->width * dst->height / 256);
-	if (!pad || (size + pad > ctx->stream_size &&
-		     !jpeg_alloc_stream(ctx, size + pad)))
+	if (!size || !pad || (size + pad > ctx->stream_size &&
+			      !jpeg_alloc_stream(ctx, size + pad)))
 		return false;
 
 	stream = ctx->stream;
-	used = max(size, ctx->stream_used);
+	used = max(size + 2, ctx->stream_used);
 	dma_sync_single_for_cpu(ctx->jpeg->dev, ctx->stream_dma, used,
 				DMA_TO_DEVICE);
-	memcpy(stream, buf + hdr->size, size);
-	ctx->stream_used = size;
-	size = jpeg_scan_size(stream, size);
-	memset(stream + size, 0, used - size);
-	if (size) {
-		stream[size] = 0xff;
-		stream[size + 1] = 0xd9;
-	}
+	memcpy(stream, buf, size + 2);
+	memset(stream + size + 2, 0, used - size - 2);
+	ctx->stream_used = size + 2;
 	dma_sync_single_for_device(ctx->jpeg->dev, ctx->stream_dma, used,
 				   DMA_TO_DEVICE);
 
-	return size;
+	return true;
+}
+
+static bool jpeg_load_stream(struct jpeg_ctx *ctx, struct vb2_buffer *vb)
+{
+	size_t size = vb2_get_plane_payload(vb, 0);
+	const u8 *buf = vb2_plane_vaddr(vb, 0);
+	bool ok;
+	u8 *copy;
+
+	if (!buf || size > ctx->pix[JPEG_SRC].sizeimage)
+		return false;
+
+	/* user space can still write to its buffer */
+	copy = kvmalloc(size, GFP_KERNEL);
+	if (!copy)
+		return false;
+	memcpy(copy, buf, size);
+	ok = jpeg_copy_scan(ctx, copy, size);
+	kvfree(copy);
+
+	return ok;
 }
 
 /* The low bits of each length's first code, eight at most */
