@@ -9,6 +9,7 @@ ccflags-y += -I$(src)/audio/$(SOC)/oss3/include
 ifeq ($(SOC),a1)
 include $(src)/vdec/a1/Kbuild
 include $(src)/scaler/a1/Kbuild
+include $(src)/jpeg/a1/Kbuild
 else
 #### ALL #####
 include $(src)/sinfo/Kbuild
