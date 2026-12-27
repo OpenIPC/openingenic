@@ -105,7 +105,9 @@
 #define DEC_DC_SYMBOLS			12
 #define DEC_DC				162
 #define DEC_AC(id)			((id) * 174)
-#define DEC_STREAM_PAD			64
+/* what the engine may read of the zeros after a scan, per macroblock */
+#define DEC_MAX_PAD			512
+#define DEC_STREAM_END			64
 
 #define JPEG_MIN			16
 #define JPEG_MAX			4096
@@ -116,6 +118,10 @@
 /* no macroblock gets larger with quantisers of JPEG_MIN_QUANT and up */
 #define JPEG_MB_BYTES			768
 #define JPEG_TIMEOUT			msecs_to_jiffies(500)
+
+static bool decode;
+module_param(decode, bool, 0444);
+MODULE_PARM_DESC(decode, "Register the JPEG decoder, untested on hardware (default: off)");
 
 enum { JPEG_SRC, JPEG_DST };
 enum { JPEG_ENCODER, JPEG_DECODER };
@@ -195,6 +201,8 @@ struct jpeg_header {
 	u32 min[DEC_TABLES][16];
 	u32 base[DEC_TABLES][16];
 	u32 symbols[DEC_SYMBOLS];
+	/* the all-zero code of each table: its length and its symbol */
+	u8 zero[DEC_TABLES][2];
 	u8 quant[4][64];
 	u8 quants;
 	u8 id[3];
@@ -234,6 +242,7 @@ struct jpeg_ctx {
 	void *stream;
 	dma_addr_t stream_dma;
 	size_t stream_size;
+	size_t stream_used;
 	u32 sequence;
 };
 
@@ -365,7 +374,7 @@ static bool jpeg_parse_dht(struct jpeg_header *hdr, const u8 *p, size_t len)
 		id = p[0] & 1;
 		for (i = 1; i <= 16; i++)
 			total += p[i];
-		if (total > (ac ? DEC_AC_SYMBOLS : DEC_DC_SYMBOLS) ||
+		if (!total || total > (ac ? DEC_AC_SYMBOLS : DEC_DC_SYMBOLS) ||
 		    len < 17 + total)
 			return false;
 
@@ -381,6 +390,10 @@ static bool jpeg_parse_dht(struct jpeg_header *hdr, const u8 *p, size_t len)
 				u8 symbol = p[17 + index -
 					      (ac ? DEC_AC(id) : DEC_DC)];
 
+				if (!code) {
+					hdr->zero[table][0] = i + 1;
+					hdr->zero[table][1] = symbol;
+				}
 				if (ac)
 					hdr->symbols[index] = symbol;
 				else if (symbol < DEC_DC_SYMBOLS)
@@ -596,13 +609,91 @@ static void jpeg_encode(struct jpeg_ctx *ctx)
 	jpeg_start(jpeg);
 }
 
-/* The scan, from its own start and with an end */
+static enum dma_data_direction jpeg_stream_dir(struct jpeg_ctx *ctx)
+{
+	return ctx->decode ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
+}
+
+/* The bits a block takes when the stream has only zeros left */
+static u32 jpeg_zero_block_bits(const struct jpeg_header *hdr, u8 comp)
+{
+	const u8 *dc = hdr->zero[DEC_TABLE(false, comp & 1)];
+	const u8 *ac = hdr->zero[DEC_TABLE(true, comp >> 1 & 1)];
+	u32 bits = dc[0] + dc[1];
+
+	/* the end of the block, or a run and a value for each step */
+	if (!ac[1])
+		return bits + ac[0];
+
+	return bits + DIV_ROUND_UP(63, (ac[1] >> 4) + 1) *
+		      (ac[0] + (ac[1] & 0xf));
+}
+
+static size_t jpeg_zero_pad(const struct jpeg_header *hdr, u32 mbs)
+{
+	u32 bits = 0;
+	unsigned int i;
+
+	for (i = 0; i < 3; i++)
+		bits += ((hdr->comp[i] >> 4) + 1) *
+			jpeg_zero_block_bits(hdr, hdr->comp[i]);
+	if (bits > DEC_MAX_PAD * 8)
+		return 0;
+
+	return DIV_ROUND_UP(bits, 8) * (mbs + 1) + DEC_STREAM_END;
+}
+
+/* The length of the scan if nothing but an EOI ends it */
+static size_t jpeg_scan_size(const u8 *buf, size_t size)
+{
+	const u8 *p = buf, *end = buf + size;
+
+	while ((p = memchr(p, 0xff, end - p)) && p + 1 < end) {
+		if (p[1] == 0xd9)
+			return p - buf;
+		if (p[1])
+			break;
+		p += 2;
+	}
+
+	return 0;
+}
+
+static void jpeg_free_stream(struct jpeg_ctx *ctx)
+{
+	if (ctx->stream)
+		dma_free_noncoherent(ctx->jpeg->dev, ctx->stream_size,
+				     ctx->stream, ctx->stream_dma,
+				     jpeg_stream_dir(ctx));
+	ctx->stream = NULL;
+	ctx->stream_size = 0;
+	ctx->stream_used = 0;
+}
+
+static bool jpeg_alloc_stream(struct jpeg_ctx *ctx, size_t size)
+{
+	jpeg_free_stream(ctx);
+	ctx->stream = dma_alloc_noncoherent(ctx->jpeg->dev, size,
+					    &ctx->stream_dma,
+					    jpeg_stream_dir(ctx), GFP_KERNEL);
+	if (!ctx->stream)
+		return false;
+	ctx->stream_size = size;
+	/* its zeros are still in the cache */
+	ctx->stream_used = size;
+
+	return true;
+}
+
+/* The scan from its own start, its EOI, and zeros for all it may lack */
 static bool jpeg_load_stream(struct jpeg_ctx *ctx, struct vb2_buffer *vb)
 {
 	struct jpeg_header *hdr = &ctx->jpeg->header;
+	struct v4l2_pix_format *dst = &ctx->pix[JPEG_DST];
 	size_t size = vb2_get_plane_payload(vb, 0);
 	const u8 *buf = vb2_plane_vaddr(vb, 0);
-	u8 *stream = ctx->stream;
+	size_t pad, used;
+	u8 *stream;
 
 	if (!buf || size > ctx->pix[JPEG_SRC].sizeimage ||
 	    !jpeg_parse_header(hdr, buf, size) ||
@@ -611,16 +702,27 @@ static bool jpeg_load_stream(struct jpeg_ctx *ctx, struct vb2_buffer *vb)
 		return false;
 
 	size -= hdr->size;
-	dma_sync_single_for_cpu(ctx->jpeg->dev, ctx->stream_dma,
-				ctx->stream_size, DMA_TO_DEVICE);
-	memcpy(stream, buf + hdr->size, size);
-	memset(stream + size, 0, ctx->stream_size - size);
-	stream[size] = 0xff;
-	stream[size + 1] = 0xd9;
-	dma_sync_single_for_device(ctx->jpeg->dev, ctx->stream_dma,
-				   ctx->stream_size, DMA_TO_DEVICE);
+	pad = jpeg_zero_pad(hdr, dst->width * dst->height / 256);
+	if (!pad || (size + pad > ctx->stream_size &&
+		     !jpeg_alloc_stream(ctx, size + pad)))
+		return false;
 
-	return true;
+	stream = ctx->stream;
+	used = max(size, ctx->stream_used);
+	dma_sync_single_for_cpu(ctx->jpeg->dev, ctx->stream_dma, used,
+				DMA_TO_DEVICE);
+	memcpy(stream, buf + hdr->size, size);
+	ctx->stream_used = size;
+	size = jpeg_scan_size(stream, size);
+	memset(stream + size, 0, used - size);
+	if (size) {
+		stream[size] = 0xff;
+		stream[size + 1] = 0xd9;
+	}
+	dma_sync_single_for_device(ctx->jpeg->dev, ctx->stream_dma, used,
+				   DMA_TO_DEVICE);
+
+	return size;
 }
 
 /* The low bits of each length's first code, eight at most */
@@ -1065,11 +1167,6 @@ static void jpeg_return_buffers(struct jpeg_ctx *ctx, struct vb2_queue *vq,
 	}
 }
 
-static enum dma_data_direction jpeg_stream_dir(struct jpeg_ctx *ctx)
-{
-	return ctx->decode ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
-}
-
 static int jpeg_start_streaming(struct vb2_queue *vq, unsigned int count)
 {
 	struct jpeg_ctx *ctx = vb2_get_drv_priv(vq);
@@ -1078,16 +1175,13 @@ static int jpeg_start_streaming(struct vb2_queue *vq, unsigned int count)
 	if (!V4L2_TYPE_IS_OUTPUT(vq->type))
 		return 0;
 
+	/* a file to decode tells how much it needs */
 	if (ctx->decode)
-		ctx->stream_size = pix->sizeimage + DEC_STREAM_PAD;
-	else
-		ctx->stream_size = DIV_ROUND_UP(pix->width, 16) *
+		return 0;
+
+	if (jpeg_alloc_stream(ctx, DIV_ROUND_UP(pix->width, 16) *
 				   DIV_ROUND_UP(pix->height, 16) *
-				   JPEG_MB_BYTES;
-	ctx->stream = dma_alloc_noncoherent(ctx->jpeg->dev, ctx->stream_size,
-					    &ctx->stream_dma,
-					    jpeg_stream_dir(ctx), GFP_KERNEL);
-	if (ctx->stream)
+				   JPEG_MB_BYTES))
 		return 0;
 
 	jpeg_return_buffers(ctx, vq, VB2_BUF_STATE_QUEUED);
@@ -1101,12 +1195,8 @@ static void jpeg_stop_streaming(struct vb2_queue *vq)
 
 	jpeg_return_buffers(ctx, vq, VB2_BUF_STATE_ERROR);
 	ctx->sequence = 0;
-	if (V4L2_TYPE_IS_OUTPUT(vq->type)) {
-		dma_free_noncoherent(ctx->jpeg->dev, ctx->stream_size,
-				     ctx->stream, ctx->stream_dma,
-				     jpeg_stream_dir(ctx));
-		ctx->stream = NULL;
-	}
+	if (V4L2_TYPE_IS_OUTPUT(vq->type))
+		jpeg_free_stream(ctx);
 }
 
 static int jpeg_queue_setup(struct vb2_queue *vq, unsigned int *nbuffers,
@@ -1321,9 +1411,12 @@ static int jpeg_probe(struct platform_device *pdev)
 	ret = jpeg_register(jpeg, JPEG_ENCODER, "Ingenic A1 JPEG encoder");
 	if (ret)
 		goto err_m2m;
-	ret = jpeg_register(jpeg, JPEG_DECODER, "Ingenic A1 JPEG decoder");
-	if (ret)
-		goto err_encoder;
+	if (decode) {
+		ret = jpeg_register(jpeg, JPEG_DECODER,
+				    "Ingenic A1 JPEG decoder");
+		if (ret)
+			goto err_encoder;
+	}
 
 	return 0;
 
@@ -1340,7 +1433,8 @@ static void jpeg_remove(struct platform_device *pdev)
 {
 	struct jpeg *jpeg = platform_get_drvdata(pdev);
 
-	video_unregister_device(&jpeg->vdev[JPEG_DECODER]);
+	if (decode)
+		video_unregister_device(&jpeg->vdev[JPEG_DECODER]);
 	video_unregister_device(&jpeg->vdev[JPEG_ENCODER]);
 	cancel_delayed_work_sync(&jpeg->timeout);
 	v4l2_m2m_release(jpeg->m2m_dev);
