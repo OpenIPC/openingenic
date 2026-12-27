@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
- * Ingenic A1 JPEG encoder (HELIX)
+ * Ingenic A1 JPEG encoder and decoder (HELIX)
  *
  * Copyright (c) 2026 OpenIPC
  */
@@ -57,22 +57,30 @@
 #define TCSM_FLUSH			0xc0000
 
 #define JPGC_TRIG			0xe0000
-#define JPGC_TRIG_ENCODE		0x7
+#define JPGC_TRIG_RUN			0x7
 #define JPGC_CTRL			0xe0004
 #define JPGC_CTRL_OPEN			0x1
 #define JPGC_CTRL_ENCODE		0xa0121
+#define JPGC_CTRL_DECODE		0xa0029
 #define JPGC_STATUS			0xe0008
 #define JPGC_STATUS_END			BIT(31)
 #define JPGC_STATUS_BYTES		GENMASK(23, 0)
 #define JPGC_STREAM			0xe000c
 #define JPGC_WORK			0xe0010
+#define JPGC_DST_Y			0xe0010
+#define JPGC_DST_C			0xe0014
 #define JPGC_MCUS			0xe0028
 #define JPGC_RESTART			0xe002c
 #define JPGC_COMP(n)			(0xe0030 + (n) * 4)
 #define JPGC_COMP_LUMA			0x30
 #define JPGC_COMP_CHROMA		0x07
+#define JPGC_COMP_NONE			0xf0
+#define JPGC_FORMAT			0xe0040
+#define JPGC_FORMAT_NV12		BIT(15)
 #define JPGC_BURST			0xe0068
 #define JPGC_BURST_ENCODE		0x400000
+#define JPGC_HUFF_BASE			0xe1200
+#define JPGC_HUFF_MIN			0xe1300
 #define JPGC_QUANT			0xe1400
 #define JPGC_HUFF			0xe1800
 
@@ -90,6 +98,15 @@
 #define HUFF_RESTART			168
 #define HUFF_WORDS			384
 
+#define DEC_TABLES			4
+#define DEC_TABLE(ac, id)		((id) << 1 | !(ac))
+#define DEC_SYMBOLS			336
+#define DEC_AC_SYMBOLS			162
+#define DEC_DC_SYMBOLS			12
+#define DEC_DC				162
+#define DEC_AC(id)			((id) * 174)
+#define DEC_STREAM_PAD			64
+
 #define JPEG_MIN			16
 #define JPEG_MAX			4096
 #define JPEG_STRIDE_ALIGN		16
@@ -101,6 +118,7 @@
 #define JPEG_TIMEOUT			msecs_to_jiffies(500)
 
 enum { JPEG_SRC, JPEG_DST };
+enum { JPEG_ENCODER, JPEG_DECODER };
 
 static const u8 jpeg_zigzag[64] = {
 	0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
@@ -171,6 +189,19 @@ static const u8 jpeg_dht[] = {
 	0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
 };
 
+struct jpeg_header {
+	u32 width;
+	u32 height;
+	u32 min[DEC_TABLES][16];
+	u32 base[DEC_TABLES][16];
+	u32 symbols[DEC_SYMBOLS];
+	u8 quant[4][64];
+	u8 quants;
+	u8 id[3];
+	u8 comp[3];
+	size_t size;
+};
+
 struct jpeg {
 	struct device *dev;
 	void __iomem *base;
@@ -179,7 +210,7 @@ struct jpeg {
 	struct clk_bulk_data *clks;
 	int num_clks;
 	struct v4l2_device v4l2_dev;
-	struct video_device vdev;
+	struct video_device vdev[2];
 	struct v4l2_m2m_dev *m2m_dev;
 	struct mutex lock;
 	struct delayed_work timeout;
@@ -189,11 +220,13 @@ struct jpeg {
 	__le32 *chain;
 	dma_addr_t chain_dma;
 	u32 huff[HUFF_WORDS];
+	struct jpeg_header header;
 };
 
 struct jpeg_ctx {
 	struct v4l2_fh fh;
 	struct jpeg *jpeg;
+	bool decode;
 	struct v4l2_pix_format pix[2];
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *quality;
@@ -319,6 +352,165 @@ static size_t jpeg_write_header(struct jpeg_ctx *ctx, u8 *buf)
 	return p - buf;
 }
 
+static bool jpeg_parse_dht(struct jpeg_header *hdr, const u8 *p, size_t len)
+{
+	while (len) {
+		unsigned int i, n, id, table, index, total = 0;
+		u32 code = 0;
+		bool ac;
+
+		if (len < 17 || p[0] & ~0x11)
+			return false;
+		ac = p[0] >> 4;
+		id = p[0] & 1;
+		for (i = 1; i <= 16; i++)
+			total += p[i];
+		if (total > (ac ? DEC_AC_SYMBOLS : DEC_DC_SYMBOLS) ||
+		    len < 17 + total)
+			return false;
+
+		table = DEC_TABLE(ac, id);
+		index = ac ? DEC_AC(id) : DEC_DC;
+		if (!ac)
+			for (i = 0; i < DEC_DC_SYMBOLS; i++)
+				hdr->symbols[DEC_DC + i] &= id ? 0x0f : 0xf0;
+		for (i = 0; i < 16; i++, code <<= 1) {
+			hdr->min[table][i] = code;
+			hdr->base[table][i] = (index - code) & 0x1ff;
+			for (n = 0; n < p[1 + i]; n++, code++, index++) {
+				u8 symbol = p[17 + index -
+					      (ac ? DEC_AC(id) : DEC_DC)];
+
+				if (ac)
+					hdr->symbols[index] = symbol;
+				else if (symbol < DEC_DC_SYMBOLS)
+					hdr->symbols[index] |= symbol << id * 4;
+				else
+					return false;
+			}
+			if (code > 2 << i)
+				return false;
+		}
+		p += 17 + total;
+		len -= 17 + total;
+	}
+
+	return true;
+}
+
+static bool jpeg_parse_dqt(struct jpeg_header *hdr, const u8 *p, size_t len)
+{
+	for (; len; p += 65, len -= 65) {
+		if (len < 65 || p[0] > 3)
+			return false;
+		memcpy(hdr->quant[p[0]], p + 1, 64);
+		hdr->quants |= BIT(p[0]);
+	}
+
+	return true;
+}
+
+/* 8 bits a sample, 4:2:0 */
+static bool jpeg_parse_sof(struct jpeg_header *hdr, const u8 *p, size_t len)
+{
+	unsigned int i;
+
+	if (len != 15 || p[0] != 8 || p[5] != 3)
+		return false;
+	hdr->height = get_unaligned_be16(p + 1);
+	hdr->width = get_unaligned_be16(p + 3);
+	for (i = 0; i < 3; i++) {
+		const u8 *c = p + 6 + i * 3;
+
+		if (c[1] != (i ? 0x11 : 0x22) || c[2] > 3)
+			return false;
+		hdr->id[i] = c[0];
+		hdr->comp[i] = (i ? 0 : 3) << 4 | c[2] << 2;
+	}
+
+	return true;
+}
+
+static bool jpeg_parse_sos(struct jpeg_header *hdr, const u8 *p, size_t len)
+{
+	unsigned int i;
+
+	if (!hdr->width || len != 10 || p[0] != 3 || p[7] || p[8] != 63 || p[9])
+		return false;
+	for (i = 0; i < 3; i++) {
+		const u8 *c = p + 1 + i * 2;
+
+		if (c[0] != hdr->id[i] || c[1] & ~0x11 ||
+		    !(hdr->quants & BIT(hdr->comp[i] >> 2 & 3)))
+			return false;
+		hdr->comp[i] |= c[1] >> 4 << 1 | (c[1] & 1);
+	}
+
+	return true;
+}
+
+static bool jpeg_parse_header(struct jpeg_header *hdr, const u8 *buf,
+			      size_t size)
+{
+	size_t pos = 2, len;
+	const u8 *p;
+	bool ok;
+
+	memset(hdr, 0, sizeof(*hdr));
+	/* a picture of a video may leave the usual tables out */
+	for (p = jpeg_dht; p < jpeg_dht + sizeof(jpeg_dht); p += len + 2) {
+		len = get_unaligned_be16(p + 2);
+		jpeg_parse_dht(hdr, p + 4, len - 2);
+	}
+
+	if (size < 4 || buf[0] != 0xff || buf[1] != 0xd8)
+		return false;
+	while (pos + 4 <= size) {
+		u8 marker = buf[pos + 1];
+
+		if (buf[pos] != 0xff)
+			return false;
+		if (marker == 0xff) {
+			pos++;
+			continue;
+		}
+		len = get_unaligned_be16(buf + pos + 2);
+		p = buf + pos + 4;
+		if (len < 2 || len > size - pos - 2)
+			return false;
+		pos += len + 2;
+		len -= 2;
+
+		switch (marker) {
+		case 0xc0:
+			ok = jpeg_parse_sof(hdr, p, len);
+			break;
+		case 0xc4:
+			ok = jpeg_parse_dht(hdr, p, len);
+			break;
+		case 0xda:
+			hdr->size = pos;
+			return jpeg_parse_sos(hdr, p, len);
+		case 0xdb:
+			ok = jpeg_parse_dqt(hdr, p, len);
+			break;
+		case 0xdd:
+			ok = len == 2 && !get_unaligned_be16(p);
+			break;
+		case 0xe0 ... 0xef:
+		case 0xfe:
+			ok = true;
+			break;
+		default:
+			ok = false;
+		}
+		if (!ok)
+			return false;
+	}
+
+	return false;
+}
+
 static void jpeg_reset(struct jpeg *jpeg)
 {
 	u32 val;
@@ -340,15 +532,28 @@ static __le32 *jpeg_chain(__le32 *p, u32 reg, u32 val)
 	return p;
 }
 
-static void jpeg_device_run(void *priv)
+static void jpeg_start(struct jpeg *jpeg)
 {
-	struct jpeg_ctx *ctx = priv;
+	unsigned long flags;
+
+	jpeg_reset(jpeg);
+	spin_lock_irqsave(&jpeg->busy_lock, flags);
+	jpeg->busy = true;
+	writel(SCH_CTRL_FAST_AXI | SCH_CTRL_IRQ_RES | SCH_CTRL_IRQ_CHAIN |
+	       SCH_CTRL_IRQ_STREAM | SCH_CTRL_IRQ_END, jpeg->base + SCH_CTRL);
+	writel(jpeg->chain_dma | SCH_CHAIN_RUN, jpeg->base + SCH_CHAIN);
+	spin_unlock_irqrestore(&jpeg->busy_lock, flags);
+
+	schedule_delayed_work(&jpeg->timeout, JPEG_TIMEOUT);
+}
+
+static void jpeg_encode(struct jpeg_ctx *ctx)
+{
 	struct jpeg *jpeg = ctx->jpeg;
 	struct v4l2_pix_format *pix = &ctx->pix[JPEG_SRC];
 	u32 mbw = DIV_ROUND_UP(pix->width, 16);
 	u32 mbh = DIV_ROUND_UP(pix->height, 16);
 	__le32 *p = jpeg->chain;
-	unsigned long flags;
 	unsigned int i;
 	dma_addr_t src;
 
@@ -374,7 +579,7 @@ static void jpeg_device_run(void *priv)
 	p = jpeg_chain(p, JPGC_COMP(3), JPGC_COMP_CHROMA);
 	p = jpeg_chain(p, JPGC_BURST, JPGC_BURST_ENCODE);
 	p = jpeg_chain(p, JPGC_CTRL, JPGC_CTRL_ENCODE);
-	p = jpeg_chain(p, JPGC_TRIG, JPGC_TRIG_ENCODE);
+	p = jpeg_chain(p, JPGC_TRIG, JPGC_TRIG_RUN);
 	p = jpeg_chain(p, EFE_SIZE, (mbh - 1) << 16 | (mbw - 1));
 	p = jpeg_chain(p, EFE_SRC_Y, src);
 	p = jpeg_chain(p, EFE_SRC_C, src + pix->bytesperline * pix->height);
@@ -388,15 +593,100 @@ static void jpeg_device_run(void *priv)
 	dma_sync_single_for_device(jpeg->dev, ctx->stream_dma,
 				   ctx->stream_size, DMA_FROM_DEVICE);
 
-	jpeg_reset(jpeg);
-	spin_lock_irqsave(&jpeg->busy_lock, flags);
-	jpeg->busy = true;
-	writel(SCH_CTRL_FAST_AXI | SCH_CTRL_IRQ_RES | SCH_CTRL_IRQ_CHAIN |
-	       SCH_CTRL_IRQ_STREAM | SCH_CTRL_IRQ_END, jpeg->base + SCH_CTRL);
-	writel(jpeg->chain_dma | SCH_CHAIN_RUN, jpeg->base + SCH_CHAIN);
-	spin_unlock_irqrestore(&jpeg->busy_lock, flags);
+	jpeg_start(jpeg);
+}
 
-	schedule_delayed_work(&jpeg->timeout, JPEG_TIMEOUT);
+/* The scan, from its own start and with an end */
+static bool jpeg_load_stream(struct jpeg_ctx *ctx, struct vb2_buffer *vb)
+{
+	struct jpeg_header *hdr = &ctx->jpeg->header;
+	size_t size = vb2_get_plane_payload(vb, 0);
+	const u8 *buf = vb2_plane_vaddr(vb, 0);
+	u8 *stream = ctx->stream;
+
+	if (!buf || size > ctx->pix[JPEG_SRC].sizeimage ||
+	    !jpeg_parse_header(hdr, buf, size) ||
+	    hdr->width != ctx->pix[JPEG_SRC].width ||
+	    hdr->height != ctx->pix[JPEG_SRC].height)
+		return false;
+
+	size -= hdr->size;
+	dma_sync_single_for_cpu(ctx->jpeg->dev, ctx->stream_dma,
+				ctx->stream_size, DMA_TO_DEVICE);
+	memcpy(stream, buf + hdr->size, size);
+	memset(stream + size, 0, ctx->stream_size - size);
+	stream[size] = 0xff;
+	stream[size + 1] = 0xd9;
+	dma_sync_single_for_device(ctx->jpeg->dev, ctx->stream_dma,
+				   ctx->stream_size, DMA_TO_DEVICE);
+
+	return true;
+}
+
+/* The low bits of each length's first code, eight at most */
+static __le32 *jpeg_chain_min(__le32 *p, unsigned int table, const u32 *min)
+{
+	u32 reg = JPGC_HUFF_MIN + table * 16;
+	u32 mid = 0, high = 0;
+	u64 low = 0;
+	unsigned int i;
+
+	for (i = 0; i < 8; i++)
+		low = low << (i + 1) | (min[i] & GENMASK(i, 0));
+	for (i = 0; i < 4; i++) {
+		mid = mid << 8 | (min[8 + i] & 0xff);
+		high = high << 8 | (min[12 + i] & 0xff);
+	}
+	p = jpeg_chain(p, reg, high);
+	p = jpeg_chain(p, reg + 4, mid);
+	p = jpeg_chain(p, reg + 8, lower_32_bits(low));
+
+	return jpeg_chain(p, reg + 12, upper_32_bits(low));
+}
+
+static bool jpeg_decode(struct jpeg_ctx *ctx)
+{
+	struct jpeg *jpeg = ctx->jpeg;
+	struct jpeg_header *hdr = &jpeg->header;
+	struct v4l2_pix_format *pix = &ctx->pix[JPEG_DST];
+	__le32 *p = jpeg->chain;
+	unsigned int i;
+	dma_addr_t dst;
+
+	if (!jpeg_load_stream(ctx,
+			      &v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx)->vb2_buf))
+		return false;
+	dst = vb2_dma_contig_plane_dma_addr(
+			&v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx)->vb2_buf, 0);
+
+	p = jpeg_chain(p, TCSM_FLUSH, 0);
+	p = jpeg_chain(p, JPGC_CTRL, JPGC_CTRL_OPEN);
+	for (i = 0; i < DEC_TABLES; i++)
+		p = jpeg_chain_min(p, i, hdr->min[i]);
+	for (i = 0; i < DEC_TABLES * 16; i++)
+		p = jpeg_chain(p, JPGC_HUFF_BASE + i * 4,
+			       hdr->base[i / 16][i % 16]);
+	for (i = 0; i < DEC_SYMBOLS; i++)
+		p = jpeg_chain(p, JPGC_HUFF + i * 4, hdr->symbols[i]);
+	for (i = 0; i < 256; i++)
+		p = jpeg_chain(p, JPGC_QUANT + i * 4,
+			       hdr->quant[i / 64][i % 64]);
+	p = jpeg_chain(p, JPGC_STATUS, 0);
+	p = jpeg_chain(p, JPGC_STREAM, ctx->stream_dma);
+	p = jpeg_chain(p, JPGC_DST_Y, dst);
+	p = jpeg_chain(p, JPGC_DST_C, dst + pix->width * pix->height);
+	p = jpeg_chain(p, JPGC_MCUS, pix->width * pix->height / 256 - 1);
+	p = jpeg_chain(p, JPGC_RESTART, 0);
+	p = jpeg_chain(p, JPGC_FORMAT, JPGC_FORMAT_NV12 | (pix->width / 16 - 1));
+	for (i = 0; i < 3; i++)
+		p = jpeg_chain(p, JPGC_COMP(i), hdr->comp[i]);
+	p = jpeg_chain(p, JPGC_COMP(3), JPGC_COMP_NONE);
+	p = jpeg_chain(p, JPGC_CTRL, JPGC_CTRL_DECODE);
+	jpeg_chain(p, CHAIN_LAST | JPGC_TRIG, JPGC_TRIG_RUN);
+
+	jpeg_start(jpeg);
+
+	return true;
 }
 
 static bool jpeg_write_picture(struct jpeg_ctx *ctx, struct vb2_buffer *vb,
@@ -421,7 +711,7 @@ static bool jpeg_write_picture(struct jpeg_ctx *ctx, struct vb2_buffer *vb,
 	return true;
 }
 
-static void jpeg_finish(struct jpeg *jpeg, size_t len)
+static void jpeg_finish(struct jpeg *jpeg, bool ok, size_t len)
 {
 	struct jpeg_ctx *ctx = v4l2_m2m_get_curr_priv(jpeg->m2m_dev);
 	enum vb2_buffer_state state = VB2_BUF_STATE_DONE;
@@ -432,7 +722,10 @@ static void jpeg_finish(struct jpeg *jpeg, size_t len)
 
 	src = v4l2_m2m_src_buf_remove(ctx->fh.m2m_ctx);
 	dst = v4l2_m2m_dst_buf_remove(ctx->fh.m2m_ctx);
-	if (!jpeg_write_picture(ctx, &dst->vb2_buf, len)) {
+	if (ok && ctx->decode) {
+		vb2_set_plane_payload(&dst->vb2_buf, 0,
+				      ctx->pix[JPEG_DST].sizeimage);
+	} else if (!ok || !jpeg_write_picture(ctx, &dst->vb2_buf, len)) {
 		vb2_set_plane_payload(&dst->vb2_buf, 0, 0);
 		state = VB2_BUF_STATE_ERROR;
 	}
@@ -480,14 +773,15 @@ static irqreturn_t jpeg_irq_thread(int irq, void *data)
 	struct jpeg *jpeg = data;
 	u32 done = SCH_STATUS_END | SCH_STATUS_JPEG_END;
 	u32 val = readl(jpeg->base + JPGC_STATUS);
+	bool ok = true;
 
 	cancel_delayed_work_sync(&jpeg->timeout);
 	writel(val & ~JPGC_STATUS_END, jpeg->base + JPGC_STATUS);
 	if ((jpeg->status & done) != done) {
 		dev_err(jpeg->dev, "failed, status %#x\n", jpeg->status);
-		val = 0;
+		ok = false;
 	}
-	jpeg_finish(jpeg, val & JPGC_STATUS_BYTES);
+	jpeg_finish(jpeg, ok, val & JPGC_STATUS_BYTES);
 
 	return IRQ_HANDLED;
 }
@@ -503,7 +797,17 @@ static void jpeg_timeout(struct work_struct *work)
 	dev_err(jpeg->dev, "did not finish, status %#x\n",
 		readl(jpeg->base + SCH_STATUS));
 	jpeg_reset(jpeg);
-	jpeg_finish(jpeg, 0);
+	jpeg_finish(jpeg, false, 0);
+}
+
+static void jpeg_device_run(void *priv)
+{
+	struct jpeg_ctx *ctx = priv;
+
+	if (!ctx->decode)
+		jpeg_encode(ctx);
+	else if (!jpeg_decode(ctx))
+		jpeg_finish(ctx->jpeg, false, 0);
 }
 
 static const struct v4l2_m2m_ops jpeg_m2m_ops = {
@@ -520,7 +824,7 @@ static int jpeg_querycap(struct file *file, void *priv,
 			 struct v4l2_capability *cap)
 {
 	strscpy(cap->driver, "jpeg-a1", sizeof(cap->driver));
-	strscpy(cap->card, "Ingenic A1 JPEG encoder", sizeof(cap->card));
+	strscpy(cap->card, video_devdata(file)->name, sizeof(cap->card));
 
 	return 0;
 }
@@ -529,8 +833,7 @@ static int jpeg_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 {
 	if (f->index)
 		return -EINVAL;
-	f->pixelformat = V4L2_TYPE_IS_OUTPUT(f->type) ? V4L2_PIX_FMT_NV12 :
-							V4L2_PIX_FMT_JPEG;
+	f->pixelformat = jpeg_pix(to_ctx(file), f->type)->pixelformat;
 
 	return 0;
 }
@@ -538,16 +841,20 @@ static int jpeg_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 static int jpeg_enum_framesizes(struct file *file, void *priv,
 				struct v4l2_frmsizeenum *fsize)
 {
+	u32 step = 2;
+
+	if (to_ctx(file)->decode)
+		step = fsize->pixel_format == V4L2_PIX_FMT_JPEG ? 1 : 16;
 	if (fsize->index || (fsize->pixel_format != V4L2_PIX_FMT_NV12 &&
 			     fsize->pixel_format != V4L2_PIX_FMT_JPEG))
 		return -EINVAL;
 	fsize->type = V4L2_FRMSIZE_TYPE_STEPWISE;
 	fsize->stepwise.min_width = JPEG_MIN;
 	fsize->stepwise.max_width = JPEG_MAX;
-	fsize->stepwise.step_width = 2;
+	fsize->stepwise.step_width = step;
 	fsize->stepwise.min_height = JPEG_MIN;
 	fsize->stepwise.max_height = JPEG_MAX;
-	fsize->stepwise.step_height = 2;
+	fsize->stepwise.step_height = step;
 
 	return 0;
 }
@@ -589,14 +896,52 @@ static void jpeg_fill_dst(struct v4l2_pix_format *pix,
 	pix->quantization = src->quantization;
 }
 
+static void jpeg_fill_stream(struct v4l2_pix_format *pix)
+{
+	u32 max;
+
+	pix->width = clamp(pix->width, JPEG_MIN, JPEG_MAX);
+	pix->height = clamp(pix->height, JPEG_MIN, JPEG_MAX);
+	max = pix->width * pix->height * 3 + SZ_4K;
+	pix->sizeimage = pix->sizeimage ?
+			 clamp(pix->sizeimage, SZ_4K, max) :
+			 pix->width * pix->height + SZ_4K;
+	pix->bytesperline = 0;
+	pix->pixelformat = V4L2_PIX_FMT_JPEG;
+	pix->field = V4L2_FIELD_NONE;
+}
+
+/* The engine writes whole macroblocks and has no stride */
+static void jpeg_fill_picture(struct v4l2_pix_format *pix,
+			      const struct v4l2_pix_format *src)
+{
+	pix->width = ALIGN(src->width, 16);
+	pix->height = ALIGN(src->height, 16);
+	pix->bytesperline = pix->width;
+	pix->sizeimage = pix->width * pix->height * 3 / 2;
+	pix->pixelformat = V4L2_PIX_FMT_NV12;
+	pix->field = V4L2_FIELD_NONE;
+	pix->colorspace = src->colorspace;
+	pix->xfer_func = src->xfer_func;
+	pix->ycbcr_enc = src->ycbcr_enc;
+	pix->quantization = src->quantization;
+}
+
 static int jpeg_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
+	struct jpeg_ctx *ctx = to_ctx(file);
+
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
 		if (f->fmt.pix.colorspace == V4L2_COLORSPACE_DEFAULT)
 			f->fmt.pix.colorspace = V4L2_COLORSPACE_JPEG;
-		jpeg_fill_src(&f->fmt.pix);
+		if (ctx->decode)
+			jpeg_fill_stream(&f->fmt.pix);
+		else
+			jpeg_fill_src(&f->fmt.pix);
+	} else if (ctx->decode) {
+		jpeg_fill_picture(&f->fmt.pix, &ctx->pix[JPEG_SRC]);
 	} else {
-		jpeg_fill_dst(&f->fmt.pix, &to_ctx(file)->pix[JPEG_SRC]);
+		jpeg_fill_dst(&f->fmt.pix, &ctx->pix[JPEG_SRC]);
 	}
 
 	return 0;
@@ -618,8 +963,39 @@ static int jpeg_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	*jpeg_pix(ctx, f->type) = f->fmt.pix;
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
 		dst->sizeimage = 0;
-		jpeg_fill_dst(dst, &f->fmt.pix);
+		if (ctx->decode)
+			jpeg_fill_picture(dst, &f->fmt.pix);
+		else
+			jpeg_fill_dst(dst, &f->fmt.pix);
 	}
+
+	return 0;
+}
+
+static int jpeg_g_selection(struct file *file, void *priv,
+			    struct v4l2_selection *sel)
+{
+	struct jpeg_ctx *ctx = to_ctx(file);
+	struct v4l2_pix_format *pix;
+
+	if (!ctx->decode || sel->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+		return -EINVAL;
+
+	switch (sel->target) {
+	case V4L2_SEL_TGT_COMPOSE:
+	case V4L2_SEL_TGT_COMPOSE_DEFAULT:
+		pix = &ctx->pix[JPEG_SRC];
+		break;
+	case V4L2_SEL_TGT_COMPOSE_BOUNDS:
+	case V4L2_SEL_TGT_COMPOSE_PADDED:
+		pix = &ctx->pix[JPEG_DST];
+		break;
+	default:
+		return -EINVAL;
+	}
+	sel->r = (struct v4l2_rect) {
+		.width = pix->width, .height = pix->height,
+	};
 
 	return 0;
 }
@@ -635,6 +1011,7 @@ static const struct v4l2_ioctl_ops jpeg_ioctl_ops = {
 	.vidioc_try_fmt_vid_out = jpeg_try_fmt,
 	.vidioc_s_fmt_vid_cap = jpeg_s_fmt,
 	.vidioc_s_fmt_vid_out = jpeg_s_fmt,
+	.vidioc_g_selection = jpeg_g_selection,
 	.vidioc_reqbufs = v4l2_m2m_ioctl_reqbufs,
 	.vidioc_create_bufs = v4l2_m2m_ioctl_create_bufs,
 	.vidioc_querybuf = v4l2_m2m_ioctl_querybuf,
@@ -658,7 +1035,8 @@ static int jpeg_buf_prepare(struct vb2_buffer *vb)
 	if (vb2_plane_size(vb, 0) < pix->sizeimage)
 		return -EINVAL;
 	to_vb2_v4l2_buffer(vb)->field = V4L2_FIELD_NONE;
-	if (!V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type) || pix->height % 16 == 0)
+	if (!V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type) || ctx->decode ||
+	    pix->height % 16 == 0)
 		return 0;
 
 	/* keep the lines past the picture from showing in its last ones */
@@ -687,6 +1065,11 @@ static void jpeg_return_buffers(struct jpeg_ctx *ctx, struct vb2_queue *vq,
 	}
 }
 
+static enum dma_data_direction jpeg_stream_dir(struct jpeg_ctx *ctx)
+{
+	return ctx->decode ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
+}
+
 static int jpeg_start_streaming(struct vb2_queue *vq, unsigned int count)
 {
 	struct jpeg_ctx *ctx = vb2_get_drv_priv(vq);
@@ -695,11 +1078,15 @@ static int jpeg_start_streaming(struct vb2_queue *vq, unsigned int count)
 	if (!V4L2_TYPE_IS_OUTPUT(vq->type))
 		return 0;
 
-	ctx->stream_size = DIV_ROUND_UP(pix->width, 16) *
-			   DIV_ROUND_UP(pix->height, 16) * JPEG_MB_BYTES;
+	if (ctx->decode)
+		ctx->stream_size = pix->sizeimage + DEC_STREAM_PAD;
+	else
+		ctx->stream_size = DIV_ROUND_UP(pix->width, 16) *
+				   DIV_ROUND_UP(pix->height, 16) *
+				   JPEG_MB_BYTES;
 	ctx->stream = dma_alloc_noncoherent(ctx->jpeg->dev, ctx->stream_size,
-					    &ctx->stream_dma, DMA_FROM_DEVICE,
-					    GFP_KERNEL);
+					    &ctx->stream_dma,
+					    jpeg_stream_dir(ctx), GFP_KERNEL);
 	if (ctx->stream)
 		return 0;
 
@@ -717,7 +1104,7 @@ static void jpeg_stop_streaming(struct vb2_queue *vq)
 	if (V4L2_TYPE_IS_OUTPUT(vq->type)) {
 		dma_free_noncoherent(ctx->jpeg->dev, ctx->stream_size,
 				     ctx->stream, ctx->stream_dma,
-				     DMA_FROM_DEVICE);
+				     jpeg_stream_dir(ctx));
 		ctx->stream = NULL;
 	}
 }
@@ -790,21 +1177,28 @@ static int jpeg_open(struct file *file)
 	if (!ctx)
 		return -ENOMEM;
 	ctx->jpeg = jpeg;
+	ctx->decode = video_devdata(file) == &jpeg->vdev[JPEG_DECODER];
 	pix = &ctx->pix[JPEG_SRC];
 	pix->width = 1280;
 	pix->height = 720;
 	pix->colorspace = V4L2_COLORSPACE_JPEG;
-	jpeg_fill_src(pix);
-	jpeg_fill_dst(&ctx->pix[JPEG_DST], pix);
+	if (ctx->decode) {
+		jpeg_fill_stream(pix);
+		jpeg_fill_picture(&ctx->pix[JPEG_DST], pix);
+	} else {
+		jpeg_fill_src(pix);
+		jpeg_fill_dst(&ctx->pix[JPEG_DST], pix);
+	}
 
 	ret = clk_bulk_prepare_enable(jpeg->num_clks, jpeg->clks);
 	if (ret)
 		goto err_free;
 	v4l2_fh_init(&ctx->fh, video_devdata(file));
 	v4l2_ctrl_handler_init(&ctx->ctrls, 1);
-	ctx->quality = v4l2_ctrl_new_std(&ctx->ctrls, NULL,
-					 V4L2_CID_JPEG_COMPRESSION_QUALITY,
-					 1, 100, 1, JPEG_QUALITY);
+	if (!ctx->decode)
+		ctx->quality = v4l2_ctrl_new_std(&ctx->ctrls, NULL,
+				V4L2_CID_JPEG_COMPRESSION_QUALITY,
+				1, 100, 1, JPEG_QUALITY);
 	ret = ctx->ctrls.error;
 	if (ret)
 		goto err_ctrls;
@@ -853,6 +1247,23 @@ static const struct v4l2_file_operations jpeg_fops = {
 	.unlocked_ioctl = video_ioctl2,
 	.mmap = v4l2_m2m_fop_mmap,
 };
+
+static int jpeg_register(struct jpeg *jpeg, unsigned int i, const char *name)
+{
+	struct video_device *vdev = &jpeg->vdev[i];
+
+	strscpy(vdev->name, name, sizeof(vdev->name));
+	vdev->fops = &jpeg_fops;
+	vdev->ioctl_ops = &jpeg_ioctl_ops;
+	vdev->release = video_device_release_empty;
+	vdev->lock = &jpeg->lock;
+	vdev->vfl_dir = VFL_DIR_M2M;
+	vdev->v4l2_dev = &jpeg->v4l2_dev;
+	vdev->device_caps = V4L2_CAP_VIDEO_M2M | V4L2_CAP_STREAMING;
+	video_set_drvdata(vdev, jpeg);
+
+	return video_register_device(vdev, VFL_TYPE_VIDEO, -1);
+}
 
 static int jpeg_probe(struct platform_device *pdev)
 {
@@ -906,22 +1317,18 @@ static int jpeg_probe(struct platform_device *pdev)
 		goto err_v4l2;
 	}
 
-	strscpy(jpeg->vdev.name, "jpeg-a1", sizeof(jpeg->vdev.name));
-	jpeg->vdev.fops = &jpeg_fops;
-	jpeg->vdev.ioctl_ops = &jpeg_ioctl_ops;
-	jpeg->vdev.release = video_device_release_empty;
-	jpeg->vdev.lock = &jpeg->lock;
-	jpeg->vdev.vfl_dir = VFL_DIR_M2M;
-	jpeg->vdev.v4l2_dev = &jpeg->v4l2_dev;
-	jpeg->vdev.device_caps = V4L2_CAP_VIDEO_M2M | V4L2_CAP_STREAMING;
-	video_set_drvdata(&jpeg->vdev, jpeg);
 	platform_set_drvdata(pdev, jpeg);
-	ret = video_register_device(&jpeg->vdev, VFL_TYPE_VIDEO, -1);
+	ret = jpeg_register(jpeg, JPEG_ENCODER, "Ingenic A1 JPEG encoder");
 	if (ret)
 		goto err_m2m;
+	ret = jpeg_register(jpeg, JPEG_DECODER, "Ingenic A1 JPEG decoder");
+	if (ret)
+		goto err_encoder;
 
 	return 0;
 
+err_encoder:
+	video_unregister_device(&jpeg->vdev[JPEG_ENCODER]);
 err_m2m:
 	v4l2_m2m_release(jpeg->m2m_dev);
 err_v4l2:
@@ -933,7 +1340,8 @@ static void jpeg_remove(struct platform_device *pdev)
 {
 	struct jpeg *jpeg = platform_get_drvdata(pdev);
 
-	video_unregister_device(&jpeg->vdev);
+	video_unregister_device(&jpeg->vdev[JPEG_DECODER]);
+	video_unregister_device(&jpeg->vdev[JPEG_ENCODER]);
 	cancel_delayed_work_sync(&jpeg->timeout);
 	v4l2_m2m_release(jpeg->m2m_dev);
 	v4l2_device_unregister(&jpeg->v4l2_dev);
@@ -956,5 +1364,5 @@ static struct platform_driver jpeg_driver = {
 };
 module_platform_driver(jpeg_driver);
 
-MODULE_DESCRIPTION("Ingenic A1 JPEG encoder");
+MODULE_DESCRIPTION("Ingenic A1 JPEG encoder and decoder");
 MODULE_LICENSE("GPL");
