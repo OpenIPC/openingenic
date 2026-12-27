@@ -1,0 +1,2 @@
+obj-m += jpeg-a1.o
+jpeg-a1-objs := jpeg/a1/jpeg.o

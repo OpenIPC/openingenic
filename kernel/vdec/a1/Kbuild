@@ -1,0 +1,2 @@
+obj-m += vdec-a1.o
+vdec-a1-objs := vdec/a1/vdec.o
