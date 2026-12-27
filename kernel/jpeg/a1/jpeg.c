@@ -24,6 +24,8 @@
 #include <media/v4l2-mem2mem.h>
 #include <media/videobuf2-dma-contig.h>
 
+#include "../../vdec/a1/codec.h"
+
 #define CGU_SRBC0			0xf0
 #define SRBC0_JPEG_RESET		BIT(22)
 #define SRBC0_JPEG_STOP			BIT(21)
@@ -225,6 +227,7 @@ struct jpeg {
 	bool busy;
 	spinlock_t busy_lock;
 	u32 status;
+	void (*release)(void);
 	__le32 *chain;
 	dma_addr_t chain_dma;
 	u32 huff[HUFF_WORDS];
@@ -545,10 +548,39 @@ static __le32 *jpeg_chain(__le32 *p, u32 reg, u32 val)
 	return p;
 }
 
-static void jpeg_start(struct jpeg *jpeg)
+/* without the driver of the video decoder there is nothing to wait for */
+static bool jpeg_claim(struct jpeg *jpeg)
+{
+	int (*claim)(void) = symbol_get(a1_codec_claim);
+	int ret;
+
+	if (!claim)
+		return true;
+	ret = claim();
+	if (!ret)
+		jpeg->release = symbol_get(a1_codec_release);
+	symbol_put(a1_codec_claim);
+	if (ret)
+		dev_err(jpeg->dev, "the video decoder does not finish\n");
+
+	return !ret;
+}
+
+static void jpeg_unclaim(struct jpeg *jpeg)
+{
+	if (!jpeg->release)
+		return;
+	jpeg->release();
+	jpeg->release = NULL;
+	symbol_put(a1_codec_release);
+}
+
+static bool jpeg_start(struct jpeg *jpeg)
 {
 	unsigned long flags;
 
+	if (!jpeg_claim(jpeg))
+		return false;
 	jpeg_reset(jpeg);
 	spin_lock_irqsave(&jpeg->busy_lock, flags);
 	jpeg->busy = true;
@@ -558,9 +590,11 @@ static void jpeg_start(struct jpeg *jpeg)
 	spin_unlock_irqrestore(&jpeg->busy_lock, flags);
 
 	schedule_delayed_work(&jpeg->timeout, JPEG_TIMEOUT);
+
+	return true;
 }
 
-static void jpeg_encode(struct jpeg_ctx *ctx)
+static bool jpeg_encode(struct jpeg_ctx *ctx)
 {
 	struct jpeg *jpeg = ctx->jpeg;
 	struct v4l2_pix_format *pix = &ctx->pix[JPEG_SRC];
@@ -606,7 +640,7 @@ static void jpeg_encode(struct jpeg_ctx *ctx)
 	dma_sync_single_for_device(jpeg->dev, ctx->stream_dma,
 				   ctx->stream_size, DMA_FROM_DEVICE);
 
-	jpeg_start(jpeg);
+	return jpeg_start(jpeg);
 }
 
 static enum dma_data_direction jpeg_stream_dir(struct jpeg_ctx *ctx)
@@ -800,9 +834,7 @@ static bool jpeg_decode(struct jpeg_ctx *ctx)
 	p = jpeg_chain(p, JPGC_CTRL, JPGC_CTRL_DECODE);
 	jpeg_chain(p, CHAIN_LAST | JPGC_TRIG, JPGC_TRIG_RUN);
 
-	jpeg_start(jpeg);
-
-	return true;
+	return jpeg_start(jpeg);
 }
 
 static bool jpeg_write_picture(struct jpeg_ctx *ctx, struct vb2_buffer *vb,
@@ -833,6 +865,7 @@ static void jpeg_finish(struct jpeg *jpeg, bool ok, size_t len)
 	enum vb2_buffer_state state = VB2_BUF_STATE_DONE;
 	struct vb2_v4l2_buffer *src, *dst;
 
+	jpeg_unclaim(jpeg);
 	if (!ctx)
 		return;
 
@@ -920,9 +953,7 @@ static void jpeg_device_run(void *priv)
 {
 	struct jpeg_ctx *ctx = priv;
 
-	if (!ctx->decode)
-		jpeg_encode(ctx);
-	else if (!jpeg_decode(ctx))
+	if (!(ctx->decode ? jpeg_decode(ctx) : jpeg_encode(ctx)))
 		jpeg_finish(ctx->jpeg, false, 0);
 }
 

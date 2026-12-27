@@ -18,10 +18,12 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
+#include <linux/semaphore.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/wait.h>
 
+#include "codec.h"
 #include "hantrodec.h"
 
 #define VCMD_ID				0x00
@@ -67,6 +69,7 @@
 #define CORE_BUILD_ID			309
 
 #define VDEC_WAIT			msecs_to_jiffies(2000)
+#define CODEC_WAIT			msecs_to_jiffies(3000)
 
 struct vdec {
 	struct miscdevice misc;
@@ -74,6 +77,8 @@ struct vdec {
 	void __iomem *base;
 	struct clk *clk;
 	int irq;
+	u32 id;
+	u32 build_id;
 
 	u32 *list;
 	dma_addr_t list_dma;
@@ -87,7 +92,11 @@ struct vdec {
 
 	struct completion done;
 	u32 irq_status;
+	unsigned int regs;
 	bool busy;
+	/* the clock is on, and the JPEG engine has to wait */
+	bool running;
+	bool broken;
 };
 
 struct vdec_file {
@@ -107,22 +116,68 @@ struct vdec_buf {
 #define VDEC_LIST_SIZE	((CORE_REGS + 16) * sizeof(u32))
 #define VDEC_RESULT_SIZE	(CORE_REGS * sizeof(u32))
 
+/* first come, first served, and an interrupt can give it back */
+static DEFINE_SEMAPHORE(codec_free, 1);
+
+int a1_codec_claim(void)
+{
+	return down_timeout(&codec_free, CODEC_WAIT) ? -EBUSY : 0;
+}
+EXPORT_SYMBOL_GPL(a1_codec_claim);
+
+void a1_codec_release(void)
+{
+	up(&codec_free);
+}
+EXPORT_SYMBOL_GPL(a1_codec_release);
+
 static u32 vdec_core_read(struct vdec *vdec, unsigned int reg)
 {
 	return readl(vdec->base + CORE_BASE + reg * 4);
 }
 
+static int vdec_start(struct vdec *vdec)
+{
+	int ret = a1_codec_claim();
+
+	if (ret)
+		return ret;
+	ret = clk_enable(vdec->clk);
+	if (ret) {
+		a1_codec_release();
+		return ret;
+	}
+	vdec->running = true;
+
+	return 0;
+}
+
+static void vdec_stop(struct vdec *vdec)
+{
+	/* what was written has to arrive first */
+	readl(vdec->base + VCMD_IRQ_STATUS);
+	vdec->running = false;
+	clk_disable(vdec->clk);
+	a1_codec_release();
+}
+
 static irqreturn_t vdec_irq(int irq, void *data)
 {
 	struct vdec *vdec = data;
-	u32 status = readl(vdec->base + VCMD_IRQ_STATUS);
+	u32 status;
 
+	if (!vdec->running)
+		return IRQ_NONE;
+	status = readl(vdec->base + VCMD_IRQ_STATUS);
 	if (!status)
 		return IRQ_NONE;
 
 	writel(status, vdec->base + VCMD_IRQ_STATUS);
 	if (status & (VCMD_IRQ_END | VCMD_IRQ_ERROR)) {
 		vdec->irq_status = status;
+		/* after an error the core is still to be reset */
+		if (!(status & VCMD_IRQ_ERROR))
+			vdec_stop(vdec);
 		complete(&vdec->done);
 	}
 
@@ -146,12 +201,29 @@ static void vdec_reset(struct vdec *vdec)
 	if (val & CORE_ENABLE) {
 		writel(val | CORE_ABORT | CORE_IRQ_DISABLE, control);
 		if (readl_poll_timeout(control, val, !(val & CORE_ENABLE),
-				       10, 100000))
+				       10, 100000)) {
 			dev_err(vdec->dev, "the core did not stop\n");
+			vdec->broken = true;
+		}
 	}
 	writel(0, control);
-	synchronize_irq(vdec->irq);
+}
+
+/* true if the run had come to its end after all */
+static bool vdec_abort(struct vdec *vdec)
+{
+	bool running;
+
+	disable_irq(vdec->irq);
+	running = vdec->running;
+	if (running) {
+		vdec_reset(vdec);
+		vdec_stop(vdec);
+	}
+	enable_irq(vdec->irq);
 	vdec->busy = false;
+
+	return !running;
 }
 
 /* vdec->list + 2 holds swreg2 on */
@@ -177,10 +249,6 @@ static void vdec_run(struct vdec *vdec, unsigned int regs, u32 control)
 	*cmd++ = CMD_END;
 	*cmd++ = 0;
 
-	reinit_completion(&vdec->done);
-	vdec->irq_status = 0;
-	vdec->busy = true;
-
 	writel(VCMD_BUS_CLK_ON, vdec->base + VCMD_CONTROL);
 	writel(readl(vdec->base + VCMD_IRQ_STATUS), vdec->base + VCMD_IRQ_STATUS);
 	writel(VCMD_IRQ_END | VCMD_IRQ_ERROR, vdec->base + VCMD_IRQ_EN);
@@ -200,6 +268,7 @@ static int vdec_push(struct vdec_file *file, struct core_desc __user *arg)
 	struct core_desc desc;
 	unsigned int regs;
 	u32 control;
+	int ret;
 
 	if (copy_from_user(&desc, arg, sizeof(desc)))
 		return -EFAULT;
@@ -211,6 +280,8 @@ static int vdec_push(struct vdec_file *file, struct core_desc __user *arg)
 		return -EPERM;
 	if (vdec->busy)
 		return -EBUSY;
+	if (vdec->broken)
+		return -EIO;
 
 	if (get_user(control, desc.regs + CORE_CONTROL) ||
 	    copy_from_user(vdec->list + 1, desc.regs + 2,
@@ -219,6 +290,13 @@ static int vdec_push(struct vdec_file *file, struct core_desc __user *arg)
 	if (!(control & CORE_ENABLE))
 		return -EINVAL;
 
+	reinit_completion(&vdec->done);
+	vdec->irq_status = 0;
+	vdec->regs = regs;
+	ret = vdec_start(vdec);
+	if (ret)
+		return ret;
+	vdec->busy = true;
 	vdec_run(vdec, regs, control);
 
 	return 0;
@@ -232,22 +310,20 @@ static int vdec_wait(struct vdec_file *file, struct core_desc __user *arg)
 
 	if (copy_from_user(&desc, arg, sizeof(desc)))
 		return -EFAULT;
-	if (desc.id || desc.type || desc.size > VDEC_RESULT_SIZE)
+	if (desc.id || desc.type)
 		return -EINVAL;
 	if (vdec->owner != file)
 		return -EPERM;
-	if (!vdec->busy)
+	if (!vdec->busy || desc.size > vdec->regs * sizeof(u32))
 		return -EINVAL;
 
 	ret = wait_for_completion_interruptible_timeout(&vdec->done, VDEC_WAIT);
 	if (ret < 0)
 		return ret;
-	if (!ret || vdec->irq_status & VCMD_IRQ_ERROR) {
-		dev_err_ratelimited(vdec->dev, "%s, status %#x, swreg1 %#x\n",
+	if ((!ret || vdec->irq_status & VCMD_IRQ_ERROR) && !vdec_abort(vdec)) {
+		dev_err_ratelimited(vdec->dev, "%s, status %#x\n",
 				    ret ? "command error" : "no answer",
-				    vdec->irq_status,
-				    vdec_core_read(vdec, CORE_CONTROL));
-		vdec_reset(vdec);
+				    vdec->irq_status);
 		return ret ? -EIO : -ETIMEDOUT;
 	}
 
@@ -292,7 +368,7 @@ static int vdec_release_core(struct vdec_file *file)
 		return -EPERM;
 	}
 	if (vdec->busy)
-		vdec_reset(vdec);
+		vdec_abort(vdec);
 	WRITE_ONCE(vdec->owner, NULL);
 	mutex_unlock(&vdec->lock);
 	wake_up(&vdec->free);
@@ -399,7 +475,7 @@ static int vdec_get_id(struct vdec *vdec, struct core_param __user *arg)
 	if (param.slice || param.id || param.type)
 		return -EINVAL;
 	param.size = CORE_REGS * sizeof(u32);
-	param.asic_id = vdec_core_read(vdec, CORE_ID);
+	param.asic_id = vdec->id;
 
 	return copy_to_user(arg, &param, sizeof(param)) ? -EFAULT : 0;
 }
@@ -450,8 +526,7 @@ static long vdec_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case HANTRODEC_IOX_ASIC_ID:
 		return vdec_get_id(vdec, user);
 	case HANTRODEC_IOX_ASIC_BUILD_ID:
-		return put_user(vdec_core_read(vdec, CORE_BUILD_ID),
-				(u32 __user *)user);
+		return put_user(vdec->build_id, (u32 __user *)user);
 	case HANTRODEC_IOCH_DEC_RESERVE:
 		return vdec_reserve(file);
 	}
@@ -468,7 +543,6 @@ static int vdec_open(struct inode *inode, struct file *filp)
 {
 	struct vdec *vdec = container_of(filp->private_data, struct vdec, misc);
 	struct vdec_file *file;
-	int ret;
 
 	file = kzalloc(sizeof(*file), GFP_KERNEL);
 	if (!file)
@@ -477,11 +551,6 @@ static int vdec_open(struct inode *inode, struct file *filp)
 	INIT_LIST_HEAD(&file->bufs);
 	mutex_init(&file->lock);
 
-	ret = clk_prepare_enable(vdec->clk);
-	if (ret) {
-		kfree(file);
-		return ret;
-	}
 	filp->private_data = file;
 
 	return 0;
@@ -495,7 +564,6 @@ static int vdec_close(struct inode *inode, struct file *filp)
 	vdec_release_core(file);
 	list_for_each_entry_safe(buf, tmp, &file->bufs, node)
 		vdec_buf_free(buf);
-	clk_disable_unprepare(file->vdec->clk);
 	kfree(file);
 
 	return 0;
@@ -512,7 +580,7 @@ static int vdec_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct vdec *vdec;
-	u32 vcmd, core;
+	u32 vcmd;
 	int ret;
 
 	vdec = devm_kzalloc(dev, sizeof(*vdec), GFP_KERNEL);
@@ -526,7 +594,7 @@ static int vdec_probe(struct platform_device *pdev)
 	vdec->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(vdec->base))
 		return PTR_ERR(vdec->base);
-	vdec->clk = devm_clk_get(dev, NULL);
+	vdec->clk = devm_clk_get_prepared(dev, NULL);
 	if (IS_ERR(vdec->clk))
 		return dev_err_probe(dev, PTR_ERR(vdec->clk), "no clock\n");
 	vdec->irq = platform_get_irq(pdev, 0);
@@ -544,20 +612,20 @@ static int vdec_probe(struct platform_device *pdev)
 	if (!vdec->list || !vdec->result)
 		return -ENOMEM;
 
-	ret = clk_prepare_enable(vdec->clk);
+	ret = vdec_start(vdec);
 	if (ret)
 		return ret;
 	vcmd = readl(vdec->base + VCMD_ID);
-	core = vdec_core_read(vdec, CORE_ID);
-	if (vcmd >> 16 == VCMD_ID_MAGIC) {
+	vdec->id = vdec_core_read(vdec, CORE_ID);
+	vdec->build_id = vdec_core_read(vdec, CORE_BUILD_ID);
+	if (vcmd >> 16 == VCMD_ID_MAGIC)
 		vdec_reset(vdec);
-		ret = devm_request_irq(dev, vdec->irq, vdec_irq, 0,
-				       dev_name(dev), vdec);
-	} else {
-		ret = dev_err_probe(dev, -ENODEV, "unknown command unit %#x\n",
-				    vcmd);
-	}
-	clk_disable_unprepare(vdec->clk);
+	vdec_stop(vdec);
+	if (vcmd >> 16 != VCMD_ID_MAGIC)
+		return dev_err_probe(dev, -ENODEV,
+				     "unknown command unit %#x\n", vcmd);
+	ret = devm_request_irq(dev, vdec->irq, vdec_irq, 0, dev_name(dev),
+			       vdec);
 	if (ret)
 		return ret;
 
@@ -570,7 +638,7 @@ static int vdec_probe(struct platform_device *pdev)
 		return ret;
 	platform_set_drvdata(pdev, vdec);
 
-	dev_info(dev, "decoder %#x, command unit %#x\n", core, vcmd);
+	dev_info(dev, "decoder %#x, command unit %#x\n", vdec->id, vcmd);
 
 	return 0;
 }
