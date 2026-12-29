@@ -169,6 +169,16 @@ struct a1_display;
 /* width and height 0: the monitor's preferred mode */
 int a1_display_open(struct a1_display **display, enum a1_output output,
 		    uint32_t width, uint32_t height);
+/*
+ * For a program with planes of its own, such as a GUI over the video: on its
+ * open DRM device, which must be the master. Its GUI, cursor and PIP planes
+ * stay as they are, the console is turned off. With A1_OUTPUT_ANY and width and
+ * height 0 the mode stays too, if there is one.
+ * Turns on universal planes and atomic for fd, which stays the caller's. Frames
+ * put into windows may not have open GEM handles on it.
+ */
+int a1_display_open_fd(struct a1_display **display, int fd,
+		       enum a1_output output, uint32_t width, uint32_t height);
 void a1_display_close(struct a1_display *display);
 void a1_display_size(const struct a1_display *display, uint32_t *width,
 		     uint32_t *height);

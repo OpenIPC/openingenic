@@ -19,6 +19,7 @@
 #define MAX_PROPS		64
 #define MAX_ITEMS		(MAX_PLANES * 12 + 8)
 #define PLANE_OVERLAY		0
+#define PLANE_PRIMARY		1
 
 #define COLOR_BT601		0
 #define COLOR_BT709		1
@@ -47,13 +48,16 @@ struct window {
 
 struct a1_display {
 	int fd;
+	/* the program has the device open as well */
+	bool shared;
 	uint32_t crtc, connector;
+	/* 0 with the mode the program has set */
 	uint32_t mode_blob;
 	uint32_t width, height;
 	bool active;
 	/* of the one colour conversion */
 	uint32_t colors;
-	/* planes the console may have left on */
+	/* to turn off; the console of a shared device is on the primary plane */
 	uint32_t other[MAX_PLANES];
 	unsigned int num_other;
 	struct window windows[A1_DISPLAY_WINDOWS];
@@ -185,6 +189,23 @@ static int find_mode(struct a1_display *d, uint32_t id, enum a1_output output,
 	return ret;
 }
 
+/* the mode that is on, for a program that has not asked for another */
+static int current_mode(struct a1_display *d)
+{
+	struct drm_mode_crtc crtc = { .crtc_id = d->crtc };
+	int ret;
+
+	ret = drm_io(d->fd, DRM_IOCTL_MODE_GETCRTC, &crtc);
+	if (ret)
+		return ret;
+	if (!crtc.mode_valid)
+		return -ENOENT;
+	d->width = crtc.mode.hdisplay;
+	d->height = crtc.mode.vdisplay;
+
+	return 0;
+}
+
 static int find_output(struct a1_display *d, enum a1_output output,
 		       uint32_t width, uint32_t height)
 {
@@ -207,6 +228,8 @@ static int find_output(struct a1_display *d, enum a1_output output,
 	if (!res.count_crtcs)
 		return -ENODEV;
 	d->crtc = crtcs[0];
+	if (d->shared && output == A1_OUTPUT_ANY && !width && !current_mode(d))
+		return 0;
 	ret = -ENODEV;
 	for (i = 0; i < res.count_connectors && i < MAX_OBJECTS; i++) {
 		ret = find_mode(d, connectors[i], output, width, height, &mode);
@@ -224,6 +247,15 @@ static int find_output(struct a1_display *d, enum a1_output output,
 	return ret;
 }
 
+static uint64_t plane_type(int fd, uint32_t id)
+{
+	uint64_t type = ~0ull;
+
+	find_prop(fd, id, DRM_MODE_OBJECT_PLANE, "type", &type);
+
+	return type;
+}
+
 static bool plane_is_video(int fd, uint32_t id)
 {
 	uint32_t formats[16];
@@ -231,11 +263,10 @@ static bool plane_is_video(int fd, uint32_t id)
 		.plane_id = id, .count_format_types = 16,
 		.format_type_ptr = PTR(formats),
 	};
-	uint64_t type = ~0ull;
 	unsigned int i;
 
-	if (!find_prop(fd, id, DRM_MODE_OBJECT_PLANE, "type", &type) ||
-	    type != PLANE_OVERLAY || drm_io(fd, DRM_IOCTL_MODE_GETPLANE, &plane))
+	if (plane_type(fd, id) != PLANE_OVERLAY ||
+	    drm_io(fd, DRM_IOCTL_MODE_GETPLANE, &plane))
 		return false;
 	for (i = 0; i < plane.count_format_types && i < 16; i++)
 		if (formats[i] == DRM_FORMAT_NV12)
@@ -265,7 +296,7 @@ static int find_planes(struct a1_display *d)
 		if (d->num_windows < A1_DISPLAY_WINDOWS &&
 		    plane_is_video(d->fd, ids[i]))
 			d->windows[d->num_windows++].plane = ids[i];
-		else
+		else if (!d->shared || plane_type(d->fd, ids[i]) == PLANE_PRIMARY)
 			d->other[d->num_other++] = ids[i];
 	}
 	if (!d->num_windows)
@@ -291,20 +322,31 @@ static int find_planes(struct a1_display *d)
 					 "ACTIVE", NULL);
 	d->props.crtc_mode = find_prop(d->fd, d->crtc, DRM_MODE_OBJECT_CRTC,
 				       "MODE_ID", NULL);
-	d->props.connector_crtc = find_prop(d->fd, d->connector,
-					    DRM_MODE_OBJECT_CONNECTOR,
-					    "CRTC_ID", NULL);
+	if (d->mode_blob)
+		d->props.connector_crtc = find_prop(d->fd, d->connector,
+						    DRM_MODE_OBJECT_CONNECTOR,
+						    "CRTC_ID", NULL);
 
 	return ok && d->props.fb && d->props.crtc && d->props.crtc_active &&
-	       d->props.crtc_mode && d->props.connector_crtc ? 0 : -ENODEV;
+	       d->props.crtc_mode &&
+	       (!d->mode_blob || d->props.connector_crtc) ? 0 : -ENODEV;
+}
+
+static int set_caps(int fd)
+{
+	struct drm_set_client_cap planes = { DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 };
+	struct drm_set_client_cap atomic = { DRM_CLIENT_CAP_ATOMIC, 1 };
+	int ret;
+
+	ret = drm_io(fd, DRM_IOCTL_SET_CLIENT_CAP, &planes);
+
+	return ret ? ret : drm_io(fd, DRM_IOCTL_SET_CLIENT_CAP, &atomic);
 }
 
 static int open_card(void)
 {
 	static const char * const paths[] = { "/dev/dri/card0",
 					      "/dev/dri/card1" };
-	struct drm_set_client_cap planes = { DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 };
-	struct drm_set_client_cap atomic = { DRM_CLIENT_CAP_ATOMIC, 1 };
 	unsigned int i;
 	int fd, ret = -ENODEV;
 
@@ -314,9 +356,7 @@ static int open_card(void)
 			ret = errno == ENOENT ? ret : -errno;
 			continue;
 		}
-		ret = drm_io(fd, DRM_IOCTL_SET_CLIENT_CAP, &planes);
-		if (!ret)
-			ret = drm_io(fd, DRM_IOCTL_SET_CLIENT_CAP, &atomic);
+		ret = set_caps(fd);
 		if (!ret)
 			return fd;
 		close(fd);
@@ -325,20 +365,18 @@ static int open_card(void)
 	return ret;
 }
 
-int a1_display_open(struct a1_display **out, enum a1_output output,
-		    uint32_t width, uint32_t height)
+static int display_open(struct a1_display **out, int fd, bool shared,
+			enum a1_output output, uint32_t width, uint32_t height)
 {
 	struct a1_display *d = calloc(1, sizeof(*d));
 	int ret;
 
-	if (!d)
+	if (!d) {
+		close(fd);
 		return -ENOMEM;
-	d->fd = open_card();
-	if (d->fd < 0) {
-		ret = d->fd;
-		free(d);
-		return ret;
 	}
+	d->fd = fd;
+	d->shared = shared;
 	ret = find_output(d, output, width, height);
 	if (!ret)
 		ret = find_planes(d);
@@ -353,11 +391,59 @@ int a1_display_open(struct a1_display **out, enum a1_output output,
 	return 0;
 }
 
+int a1_display_open(struct a1_display **out, enum a1_output output,
+		    uint32_t width, uint32_t height)
+{
+	int fd = open_card();
+
+	return fd < 0 ? fd : display_open(out, fd, false, output, width, height);
+}
+
+int a1_display_open_fd(struct a1_display **out, int fd, enum a1_output output,
+		       uint32_t width, uint32_t height)
+{
+	int ret;
+
+	fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+	if (fd < 0)
+		return -errno;
+	ret = set_caps(fd);
+	if (ret) {
+		close(fd);
+		return ret;
+	}
+
+	return display_open(out, fd, true, output, width, height);
+}
+
 static void remove_fb(struct a1_display *d, uint32_t *fb)
 {
 	if (*fb)
 		drm_io(d->fd, DRM_IOCTL_MODE_RMFB, fb);
 	*fb = 0;
+}
+
+/* the device stays open: take the windows off, leave the rest as it is */
+static void leave_screen(struct a1_display *d)
+{
+	struct drm_mode_destroy_blob blob = { .blob_id = d->mode_blob };
+	struct request r = { .num = 0 };
+	unsigned int i;
+
+	for (i = 0; i < d->num_windows; i++) {
+		if (!d->windows[i].shown)
+			continue;
+		req_add(&r, d->windows[i].plane, d->props.fb, 0);
+		req_add(&r, d->windows[i].plane, d->props.crtc, 0);
+	}
+	if (r.num_objs)
+		req_commit(d, &r, 0);
+	for (i = 0; i < d->num_windows; i++) {
+		remove_fb(d, &d->windows[i].next_fb);
+		remove_fb(d, &d->windows[i].shown_fb);
+	}
+	if (blob.blob_id)
+		drm_io(d->fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &blob);
 }
 
 /* closing the device gives the screen back to the console */
@@ -367,6 +453,8 @@ void a1_display_close(struct a1_display *d)
 
 	if (!d)
 		return;
+	if (d->shared)
+		leave_screen(d);
 	close(d->fd);
 	for (i = 0; i < d->num_windows; i++) {
 		a1_frame_put(d->windows[i].next);
@@ -500,6 +588,54 @@ static void req_window(struct a1_display *d, struct request *r,
 	req_colors(r, w, colors);
 }
 
+/* the framebuffers made through this open of the device, not the console's */
+static int own_fbs(struct a1_display *d, uint32_t **fbs, uint32_t *num)
+{
+	struct drm_mode_card_res res = { 0 };
+	int ret;
+
+	*fbs = NULL;
+	*num = 0;
+	ret = drm_io(d->fd, DRM_IOCTL_MODE_GETRESOURCES, &res);
+	if (ret || !res.count_fbs)
+		return ret;
+	*fbs = calloc(res.count_fbs, sizeof(**fbs));
+	if (!*fbs)
+		return -ENOMEM;
+	*num = res.count_fbs;
+	res = (struct drm_mode_card_res) {
+		.fb_id_ptr = PTR(*fbs), .count_fbs = *num,
+	};
+	ret = drm_io(d->fd, DRM_IOCTL_MODE_GETRESOURCES, &res);
+	*num = MIN(*num, res.count_fbs);
+
+	return ret;
+}
+
+/* the console would cover the video; the program's own picture stays on */
+static int req_console_off(struct a1_display *d, struct request *r)
+{
+	uint32_t *fbs, num;
+	unsigned int i, j;
+	int ret;
+
+	ret = own_fbs(d, &fbs, &num);
+	for (i = 0; i < d->num_other && !ret; i++) {
+		struct drm_mode_get_plane plane = { .plane_id = d->other[i] };
+
+		ret = drm_io(d->fd, DRM_IOCTL_MODE_GETPLANE, &plane);
+		for (j = 0; j < num && fbs[j] != plane.fb_id; j++)
+			;
+		if (ret || !plane.fb_id || j < num)
+			continue;
+		req_add(r, d->other[i], d->props.fb, 0);
+		req_add(r, d->other[i], d->props.crtc, 0);
+	}
+	free(fbs);
+
+	return ret;
+}
+
 int a1_display_commit(struct a1_display *d)
 {
 	struct request r = { .num = 0 };
@@ -509,12 +645,14 @@ int a1_display_commit(struct a1_display *d)
 
 	if (!d->active) {
 		req_add(&r, d->crtc, d->props.crtc_active, 1);
-		req_add(&r, d->crtc, d->props.crtc_mode, d->mode_blob);
-		req_add(&r, d->connector, d->props.connector_crtc, d->crtc);
-		for (i = 0; i < d->num_other; i++) {
-			req_add(&r, d->other[i], d->props.fb, 0);
-			req_add(&r, d->other[i], d->props.crtc, 0);
+		if (d->mode_blob) {
+			req_add(&r, d->crtc, d->props.crtc_mode, d->mode_blob);
+			req_add(&r, d->connector, d->props.connector_crtc,
+				d->crtc);
 		}
+		ret = req_console_off(d, &r);
+		if (ret)
+			return ret;
 	}
 	for (i = 0; i < d->num_windows; i++)
 		if (d->windows[i].changed || !d->active)
