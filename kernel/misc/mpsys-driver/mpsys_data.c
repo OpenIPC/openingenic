@@ -345,8 +345,13 @@ static int mpsys_data_release(struct inode *inode, struct file *file)
 	if (producer_file == file) {
 		producer_file = NULL;
 		producer_tgid = 0;
-		for (c = consumers; c < consumers + MAX_CONSUMERS; c++)
+		for (c = consumers; c < consumers + MAX_CONSUMERS; c++) {
+			if (!c->node)
+				continue;
+			/* it may be on its way to this one, and must get the next */
 			c->node = NULL;
+			c->waiting = true;
+		}
 		free_nodes(&held);
 		free_nodes(&released);
 	}
