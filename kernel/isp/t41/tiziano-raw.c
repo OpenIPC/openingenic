@@ -218,6 +218,14 @@ int tisp_raw_set_rw_handler(int dev, u32 *addr)
 	return 0;
 }
 
+/* For one more frame, but not for ever: with nothing to read or write none comes. */
+static int tisp_raw_wait(struct completion *done)
+{
+	long ret = wait_for_completion_interruptible_timeout(done, msecs_to_jiffies(500));
+
+	return ret < 0 ? ret : 0;
+}
+
 /* back to the sensor's pictures, once the frame that is being read is done */
 static void tisp_raw_stop(u32 wdr)
 {
@@ -254,7 +262,7 @@ int tisp_raw_set_rw_control(int dev, const struct tisp_raw_ctl *ctl)
 			system_reg_write(RAW_WDMA_ADDR, ctl->buf[i]);
 		system_reg_write(RAW_INPUT, RAW_INPUT_ON);
 	} else {
-		ret = private_wait_for_completion_interruptible(&raw.read);
+		ret = tisp_raw_wait(&raw.read);
 		if (!rpars)
 			return -1;
 		system_reg_write(RAW_INPUT, RAW_INPUT_OFF);
@@ -278,11 +286,12 @@ int tisp_raw_set_row_control(int dev, const struct tisp_raw_ctl *ctl)
 		return -1;
 
 	if (!ctl->enable) {
-		raw.rdma = 0;
-		raw.wdma = 0;
-		ret = private_wait_for_completion_interruptible(&raw.read);
+		/* the interrupts complete these only while rdma or wdma is set */
+		ret = tisp_raw_wait(raw.wdma ? &raw.written : &raw.read);
 		if (!rpars)
 			return -1;
+		raw.rdma = 0;
+		raw.wdma = 0;
 		private_msleep(100);
 		tisp_raw_stop(frame->wdr);
 	} else if (frame->read.enable) {
@@ -294,6 +303,7 @@ int tisp_raw_set_row_control(int dev, const struct tisp_raw_ctl *ctl)
 	} else if (frame->write.enable) {
 		if (frame->write.enable == raw.wdma)
 			return -1;
+		raw.written.done = 0;
 		tisp_isp_to_ddr_raw(dev, frame);
 		raw.wdma = 1;
 	}
