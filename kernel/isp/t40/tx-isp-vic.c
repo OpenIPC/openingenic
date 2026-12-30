@@ -1046,6 +1046,7 @@ static int vic_core_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, void *
 static int vic_core_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
 {
 	struct tx_isp_vic_device *vsd = sd_to_vic(sd);
+	struct tx_isp_sensor_attribute *attr;
 	int *state;
 	int ret = 0;
 
@@ -1058,6 +1059,15 @@ static int vic_core_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *in
 			return 0;
 		tx_vic_enable_irq(tx_isp_vic_index_cal(dump_vsd, init->vinum));
 		ret = tx_isp_vic_start(vsd, init->vinum);
+		attr = vsd->vin[init->vinum].attr;
+		/*
+		 * It was "running" all the same, and the next start did nothing.  A
+		 * DVP port does run: vic_start_dvp() starts it even with a bad format.
+		 */
+		if (ret && (IS_ERR_OR_NULL(attr) || attr->dbus_type != TX_SENSOR_DATA_INTERFACE_DVP)) {
+			tx_vic_disable_irq(tx_isp_vic_index_cal(dump_vsd, init->vinum));
+			return ret;
+		}
 		*state = TX_ISP_MODULE_RUNNING;
 	} else if (*state == TX_ISP_MODULE_RUNNING) {
 		tx_vic_disable_irq(tx_isp_vic_index_cal(dump_vsd, init->vinum));

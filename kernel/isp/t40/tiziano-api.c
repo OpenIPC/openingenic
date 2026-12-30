@@ -1137,6 +1137,11 @@ int tisp_set_scaler_level_control(int dev, const struct tisp_scaler_level *level
 	u32 ctl, enabled, pair[2];
 	int i;
 
+	/* was looked for in the registers after the channels', up to 0xff00 away */
+	if (ch >= TISP_CHANNEL_NUM) {
+		ISP_ERROR("Chan%d is not Enable!!!\n", ch);
+		return 0;
+	}
 	dev = !!dev;
 	ctl = system_reg_read(MSCA_COEF_CTL(dev));
 	enabled = system_reg_read(MSCA_ENABLE(dev));
@@ -1148,7 +1153,7 @@ int tisp_set_scaler_level_control(int dev, const struct tisp_scaler_level *level
 	/* the coefficients have no effect at a ratio of exactly 1 */
 	if (system_reg_read(MSCA_RATIO(dev)) == MSCA_RATIO_1)
 		system_reg_write(MSCA_RATIO(dev), 0x01ff01ff);
-	if (ch >= 32 || !(1u << ch & enabled)) {
+	if (!(1u << ch & enabled)) {
 		ISP_ERROR("Chan%d is not Enable!!!\n", ch);
 		return 0;
 	}
@@ -1343,6 +1348,12 @@ static int tisp_s_osd_pic(struct tisp_msca_channel *c, struct tisp_msca_osd *osd
 	}
 	if (!pic->image)
 		return 0;
+	/* the size to the edge was negative, and the scaler read far past the picture */
+	if (pic->left > c->crop_width || pic->top > c->crop_height) {
+		ISP_WARNING("[[ %s:%d ]] ISP: The image begins outside of the original image!\n",
+			    __func__, __LINE__);
+		return 0;
+	}
 
 	if (pic->image_type == TISP_OSD_FILE)
 		image = tisp_osd_read_file((const char __user *)pic->image);

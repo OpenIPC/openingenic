@@ -202,4 +202,6 @@ extern struct frame_channel_pre_queue pre_queue_attr;
 
 extern struct platform_driver tx_isp_fs_driver;
 
+void fs_remove_nodes(struct tx_isp_frame_sources *fs);
+
 #endif/*__TX_ISP_FRAME_CHANNEL_H__*/

@@ -513,11 +513,32 @@ static void tisp_save_memory(struct tisp_tuning *t, int opt)
 	t->mdns[TISP_MDNS_ENABLE2] &= ~1;
 }
 
-/* Read the tuning file bin->path; "status" gets the blocks that it has. */
-int tiziano_load_parameters(int dev, struct tisp_tparams_status *status,
-			    const struct tisp_bin_switch *bin)
+/* May the running device "dev" use a file with these blocks? */
+static int tisp_file_fits(int dev, struct tisp_tparams_status s)
+{
+	const struct tisp_tparams_status *old = tparams_status[dev];
+
+	if (!(old->day & TOP_BYPASS_LCE)) {
+		s.day &= ~TOP_BYPASS_LCE;
+		s.night &= ~TOP_BYPASS_LCE;
+	}
+	if (!(s.day & s.night & 1u << TISP_BLOCK_TOP)) {
+		ISP_ERROR("The Bin file must contain TOP!\n");
+		return -1;
+	}
+	if ((s.day & ~old->day) || (s.night & ~old->night)) {
+		ISP_ERROR("Some modules in the bin file are not initialized!\n");
+		return -1;
+	}
+
+	return 0;
+}
+
+static int tisp_load_parameters(int dev, struct tisp_tparams_status *status,
+				const struct tisp_bin_switch *bin, bool running)
 {
 	struct tisp_bin_info *info = tsbin[dev];
+	struct tisp_tparams_status s = { ~0, ~0 };
 	const struct tisp_file_header *h;
 	const void *data;
 	int parts, opt;
@@ -525,10 +546,18 @@ int tiziano_load_parameters(int dev, struct tisp_tparams_status *status,
 	u32 size;
 
 	buf = tisp_file_read(bin->path, &size);
-	if (!buf)
-		return -1;
-	data = tisp_file_check(buf, size, &parts);
+	data = buf ? tisp_file_check(buf, size, &parts) : NULL;
 	if (!data) {
+		if (running)
+			ISP_ERROR("[[ %s:%d ]] no bin file on the system!!!\n", __func__, __LINE__);
+		if (buf)
+			private_vfree(buf);
+		return -1;
+	}
+	/* was looked at when the parameters in use were already overwritten */
+	if (parts)
+		memcpy(&s, data, sizeof(s));
+	if (running && tisp_file_fits(dev, s)) {
 		private_vfree(buf);
 		return -1;
 	}
@@ -552,6 +581,13 @@ int tiziano_load_parameters(int dev, struct tisp_tparams_status *status,
 	return 0;
 }
 
+/* Read the tuning file bin->path; "status" gets the blocks that it has. */
+int tiziano_load_parameters(int dev, struct tisp_tparams_status *status,
+			    const struct tisp_bin_switch *bin)
+{
+	return tisp_load_parameters(dev, status, bin, false);
+}
+
 /* Turn a block off in all parameters, with WDR and without. */
 static void tisp_block_disable(int dev, enum tisp_block block)
 {
@@ -568,7 +604,6 @@ static void tisp_block_disable(int dev, enum tisp_block block)
 int tisp_core_switch_bin(int dev, struct tisp_bin_switch *bin)
 {
 	struct tisp_tparams_status status = { 0 };
-	const struct tisp_tparams_status *old;
 	int ret;
 
 	/* the path comes from the user, and there may have been no init yet: was not checked */
@@ -576,25 +611,10 @@ int tisp_core_switch_bin(int dev, struct tisp_bin_switch *bin)
 		return -1;
 	bin->path[sizeof(bin->path) - 1] = '\0';
 
-	ret = tiziano_load_parameters(dev, &status, bin);
-	old = tparams_status[dev];
-	if (!(old->day & TOP_BYPASS_LCE)) {
-		status.day &= ~TOP_BYPASS_LCE;
-		status.night &= ~TOP_BYPASS_LCE;
-	}
-	if (ret) {
-		ISP_ERROR("[[ %s:%d ]] no bin file on the system!!!\n", __func__, __LINE__);
+	ret = tisp_load_parameters(dev, &status, bin, true);
+	if (ret)
 		return ret;
-	}
-	if (!(status.day & status.night & 1u << TISP_BLOCK_TOP)) {
-		ISP_ERROR("The Bin file must contain TOP!\n");
-		return -1;
-	}
-	if ((status.day & ~old->day) || (status.night & ~old->night)) {
-		ISP_ERROR("Some modules in the bin file are not initialized!\n");
-		return -1;
-	}
-	if (!(old->day & TOP_BYPASS_LCE))
+	if (!(tparams_status[dev]->day & TOP_BYPASS_LCE))
 		tisp_block_disable(dev, TISP_BLOCK_LCE);
 	TISP_BY_DEV(dev, tstp, deinit);
 	TISP_BY_DEV(dev, tstp, init);

@@ -127,8 +127,8 @@ static long subdev_sensor_ops_register_sensor(struct tx_isp_subdev *sd, void *ar
 
 	ret = tx_isp_subdev_call(sensor_sd, core, g_chip_ident, &sensor_sd->chip);
 	if(ret != ISP_SUCCESS){
+		/* the sensor's remove() frees sensor_sd: was released once more after it */
 		vin_release_i2c(sensor_sd);
-		tx_isp_subdev_deinit(sensor_sd);
 		return -EINVAL;
 	}
 
@@ -266,6 +266,12 @@ static long subdev_sensor_ops_get_input(struct tx_isp_subdev *sd, struct tx_isp_
 }
 
 /*
+ * Inputs whose sensor is active, but was not set up to the end.  To select it
+ * again was a success without doing anything; it stops it first, and tries again.
+ */
+static bool vin_incomplete[VIN_SENSOR_NUM];
+
+/*
  * Start or stop using the sensor of an input.  At the start input->vinum
  * becomes the sensor's width << 16 | height.
  */
@@ -273,14 +279,18 @@ static int subdev_sensor_ops_set_input(struct tx_isp_subdev *sd, struct tx_isp_i
 {
 	struct tx_isp_vin_device *vi = !sd ? NULL : sd_to_vin_device(sd);
 	struct tx_isp_sensor *sensor = NULL, *pos;
+	struct tx_isp_initarg stop = { .enable = 0 };
 	int ret = ISP_SUCCESS;
+	bool again;
 
 	if (!vi || !input || (unsigned int)input->vinum >= VIN_SENSOR_NUM)
 		return -EINVAL;
+	stop.vinum = input->vinum;
 
 	/* firstly, is it the same sensor? */
 	sensor = vi->active[input->vinum];
-	if (input->enable && sensor && sensor->index == input->vinum)
+	again = input->enable && sensor && sensor->index == input->vinum;
+	if (again && !vin_incomplete[input->vinum])
 		return ISP_SUCCESS;
 
 	/* secondly, deinit the previous sensor */
@@ -290,7 +300,7 @@ static int subdev_sensor_ops_set_input(struct tx_isp_subdev *sd, struct tx_isp_i
 			return -EPERM;
 		}
 
-		ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SUBDEV_INIT, input);
+		ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SUBDEV_INIT, again ? &stop : input);
 		if (ret != ISP_SUCCESS) {
 			ISP_WARNING("[ %s:%d ] Failed to deinit the pipeline of %s.\n",
 				    __func__, __LINE__, sensor->attr.name);
@@ -326,9 +336,11 @@ static int subdev_sensor_ops_set_input(struct tx_isp_subdev *sd, struct tx_isp_i
 	/* lastly, init the pipeline */
 	vi->active[sensor->info.sensor_id] = sensor;
 	ret = tx_isp_call_subdev_notify(&sensor->sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
+	vin_incomplete[sensor->info.sensor_id] = ret && ret != -ENOIOCTLCMD;	/* no error to the user */
 	if (ret != ISP_SUCCESS)
 		return ret;
 	ret = tx_isp_call_subdev_notify(&sensor->sd, TX_ISP_EVENT_SUBDEV_INIT, input);
+	vin_incomplete[sensor->info.sensor_id] = ret && ret != -ENOIOCTLCMD;
 	if (ret != ISP_SUCCESS) {
 		ISP_WARNING("[ %s:%d ] Failed to init the pipeline of %s.\n",
 			    __func__, __LINE__, sensor->attr.name);

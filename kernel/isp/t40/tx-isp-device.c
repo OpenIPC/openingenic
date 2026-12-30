@@ -1428,10 +1428,14 @@ static int tx_isp_get_raw(struct tx_isp_module *module, unsigned long arg)
 	return tx_isp_call_subdev_notify(tx_isp_core_subdev(module), TX_ISP_EVENT_GET_RAW, info);
 }
 
+static struct tx_isp_frame_sources *tx_isp_get_frame_sources(struct tx_isp_module *module)
+{
+	return module->submods[4] ? tx_isp_get_subdevdata(module_to_subdev(module->submods[4])) : NULL;
+}
+
 static int tx_isp_set_pre_dqtime(struct tx_isp_module *module, unsigned long arg)
 {
-	struct tx_isp_frame_sources *fs = module->submods[4] ?
-		tx_isp_get_subdevdata(module_to_subdev(module->submods[4])) : NULL;
+	struct tx_isp_frame_sources *fs = tx_isp_get_frame_sources(module);
 	int time;
 
 	if (private_copy_from_user(&time, (void __user *)arg, sizeof(time))) {
@@ -1584,6 +1588,7 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 	struct tx_isp_module *submod = NULL;
 	struct tx_isp_subdev *subdev = NULL;
 	struct tx_isp_core_device *core;
+	struct tx_isp_frame_sources *fs;
 	int ret = 0;
 	int index = 0;
 	private_mutex_lock(&ispdev->mlock);
@@ -1614,6 +1619,11 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 		core->dual.reserved[3] = 0;
 		tx_isp_call_module_notify(module, TX_ISP_EVENT_DUAL_MODE, &core->dual);
 	}
+	private_mutex_unlock(&ispdev->mlock);
+	fs = tx_isp_get_frame_sources(module);
+	if(fs)
+		fs_remove_nodes(fs);	/* not with the mutex */
+	return ret;
 
 exit:
 	private_mutex_unlock(&ispdev->mlock);
@@ -1718,9 +1728,15 @@ static int tx_isp_match_and_register_platforms(struct tx_isp_device_descriptor *
 					pform[dev_index].dev = NULL;
 					goto error;
 				}
-				if(drv->probe)
-					drv->probe(dev);
-				pform[dev_index].drv = drv;
+				/*
+				 * As before the others go on without a device whose
+				 * probe failed, but there is nothing to remove: its
+				 * remove went through a null pointer.
+				 */
+				if(drv->probe && drv->probe(dev))
+					ISP_ERROR("[ %s:%d ] Failed to probe isp device(%d)\n", __func__, __LINE__, dev_index);
+				else
+					pform[dev_index].drv = drv;
 				break;
 			}
 		}
@@ -2000,7 +2016,8 @@ EXPORT_SYMBOL(tx_isp_subdev_init);
 void tx_isp_subdev_deinit(struct tx_isp_subdev *sd)
 {
 	struct tx_isp_module *module = &sd->module;
-	if(module->ops)
+	/* only if there is a node: after an error it was removed without or twice */
+	if(module->ops && module->miscdev.fops)
 		private_misc_deregister(&module->miscdev);
 
 	isp_subdev_release_clks(sd);
@@ -2063,6 +2080,7 @@ int tx_isp_create_graph_and_nodes(struct tx_isp_device* ispdev)
 			ret = private_misc_register(&module->miscdev);
 			if (ret < 0) {
 				ret = -ENOENT;
+				module->miscdev.fops = NULL;
 				ISP_ERROR("[ %s:%d ] Failed to register tx-isp miscdev(%d.%d)!\n", __func__, __LINE__, module->desc.parentid, module->desc.unitid);
 				goto failed_misc_register;
 			}
@@ -2079,12 +2097,14 @@ failed_misc_register:
 			continue;
 		if(module->ops){
 			private_misc_deregister(&module->miscdev);
+			module->miscdev.fops = NULL;
 		}
 	}
 	return ret;
 }
 
 static struct file_operations tx_isp_fops = {
+	.owner = THIS_MODULE,		/* was missing: rmmod with an open file */
 	.open = tx_isp_open,
 	.release = tx_isp_release,
 	.unlocked_ioctl = tx_isp_unlocked_ioctl,
