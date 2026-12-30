@@ -167,7 +167,7 @@ struct tx_isp_vic_device {
 	struct mutex snap_mlock;
 
 	unsigned int vic_frd_c[VICNUM];		/* by VIC */
-	int reserved1[3];
+	int giving[VICNUM];			/* by sensor: interrupts that hand back buffers */
 	unsigned int vic_mdma_c[VICNUM];	/* by VIC */
 	struct tx_isp_dual_mode dual;
 

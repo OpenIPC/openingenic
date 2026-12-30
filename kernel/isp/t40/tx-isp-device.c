@@ -149,7 +149,7 @@ struct completion awb_algo_comp[TISP_ALGO_NUM] = {
 /* what the application gets of them; there while the custom AE or AWB is open */
 struct tisp_ae_algo_info *ae_info_mine[TISP_ALGO_NUM];
 struct tisp_awb_algo_info *awb_info_mine[TISP_ALGO_NUM];
-static DEFINE_MUTEX(algo_mlock);	/* the pointers above, between the ioctls */
+static DEFINE_MUTEX(algo_mlock);	/* the pointers above, between the ioctls; before tisp_hold() */
 
 static struct tx_isp_device* globe_ispdev = NULL;
 
@@ -784,6 +784,7 @@ static int tx_isp_wdr_set_buf(struct tx_isp_module *module, unsigned long arg)
 	struct tx_isp_core_device *core = tx_isp_get_core_device(module);
 	struct isp_buf_info info;
 	unsigned int size;
+	int ret;
 
 	if (private_copy_from_user(&info, (void __user *)arg, sizeof(info))) {
 		ISP_ERROR("[ %s:%d ] copy from user error\n", __func__, __LINE__);
@@ -791,7 +792,10 @@ static int tx_isp_wdr_set_buf(struct tx_isp_module *module, unsigned long arg)
 	}
 	if (!core || info.vinum >= 2)
 		return 0;
-	if (wdr_buf_size(core, info.vinum, &size)) {
+	tisp_life_lock();		/* for the sensor's attributes */
+	ret = wdr_buf_size(core, info.vinum, &size);
+	tisp_life_unlock();
+	if (ret) {
 		ISP_ERROR("[ %s:%d ] Not the wdr mode, do not need to alloc buf!!!\n", __func__, __LINE__);
 		return -1;
 	}
@@ -800,7 +804,10 @@ static int tx_isp_wdr_set_buf(struct tx_isp_module *module, unsigned long arg)
 	if (info.size < size) {
 		ISP_INFO("[ %s:%d ] buf size too small\n", __func__, __LINE__);
 		core->wdr_en[info.vinum] = 0;
-		tisp_s_wdr_en(info.vinum, 0);
+		if (!tisp_hold(info.vinum, TISP_NEED_FW)) {	/* was not checked */
+			tisp_s_wdr_en(info.vinum, 0);
+			tisp_life_unlock();
+		}
 		return -EFAULT;
 	}
 	system_reg_write(ISP_BUF_ADDR(info.vinum * 2), info.paddr);
@@ -814,6 +821,7 @@ static int tx_isp_wdr_get_buf(struct tx_isp_module *module, unsigned long arg)
 {
 	struct tx_isp_core_device *core = tx_isp_get_core_device(module);
 	struct isp_buf_info info;
+	int ret;
 
 	if (private_copy_from_user(&info, (void __user *)arg, sizeof(info))) {
 		ISP_ERROR("[ %s:%d ] copy from user error\n", __func__, __LINE__);
@@ -821,7 +829,14 @@ static int tx_isp_wdr_get_buf(struct tx_isp_module *module, unsigned long arg)
 	}
 	info.paddr = 0;
 	info.size = 0;
-	if (core && info.vinum < 2 && wdr_buf_size(core, info.vinum, &info.size))
+	tisp_life_lock();		/* for the sensor's attributes */
+	if (core && info.vinum < 2 && !core->vin[info.vinum].attr) {	/* was not checked */
+		tisp_life_unlock();
+		return -EPERM;
+	}
+	ret = core && info.vinum < 2 ? wdr_buf_size(core, info.vinum, &info.size) : 0;
+	tisp_life_unlock();
+	if (ret)
 		ISP_WARNING("[ %s:%d ] Not the wdr mode, do not need to alloc buf!!!\n", __func__, __LINE__);
 	if (private_copy_to_user((void __user *)arg, &info, sizeof(info))) {
 		ISP_ERROR("[ %s:%d ] copy from user error\n", __func__, __LINE__);
@@ -963,6 +978,12 @@ static int tx_isp_wdr_switch(struct tx_isp_module *module, unsigned long arg, in
 	if (enable ? core->wdr_en[vinum] == 1 : core->wdr_en[vinum] == 0)
 		return 0;
 
+	/* also the switch itself needs the firmware, and that is not checked in the original */
+	if (core->wdr_changed) {
+		if (tisp_hold(vinum, TISP_NEED_FW))
+			return -EPERM;
+		tisp_life_unlock();	/* the sensor's driver calls the core's */
+	}
 	if (enable)
 		ISP_INFO("[ %s:%d ] Vinum is %d, WDR EN is %d##\n", __func__, __LINE__, vinum, 1);
 	core->wdr_en[vinum] = enable;
@@ -972,8 +993,12 @@ static int tx_isp_wdr_switch(struct tx_isp_module *module, unsigned long arg, in
 		ctrl = tx_isp_sd_readl(sd, ISP_TOP_CTRL);
 		tx_isp_sd_writel(sd, ISP_TOP_CTRL, 0);
 		tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SENSOR_WDR_STOP, &init);
-		tisp_s_wdr_en(vinum, enable);
+		if (!tisp_hold(vinum, TISP_NEED_FW)) {
+			tisp_s_wdr_en(vinum, enable);
+			tisp_life_unlock();
+		}
 		tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SENSOR_WDR, &init);
+		tisp_life_lock();
 		attr = core->vin[vinum].attr;
 		if (attr) {
 			attr->integration_time = 0;
@@ -982,6 +1007,7 @@ static int tx_isp_wdr_switch(struct tx_isp_module *module, unsigned long arg, in
 			attr->again_short = 0;
 			attr->dgain = 0;
 		}
+		tisp_life_unlock();
 		tx_isp_sd_writel(sd, ISP_TOP_CTRL, ctrl);
 	}
 	/* the first time is before the stream */
@@ -1046,7 +1072,13 @@ static int tx_isp_get_ae_algo_handle(struct tx_isp_module *module, unsigned long
 
 	private_mutex_lock(&algo_mlock);
 	info = ae_info_mine[vinum];
-	if (!info || !core || !core->vin[vinum].attr) {
+	/* the firmware may have stopped since: was not checked */
+	if (!info || !core || tisp_hold(vinum, TISP_NEED_AE | TISP_NEED_TUNING)) {
+		ret = -EPERM;
+		goto exit;
+	}
+	if (!core->vin[vinum].attr) {
+		tisp_life_unlock();
 		ret = -EPERM;
 		goto exit;
 	}
@@ -1062,6 +1094,7 @@ static int tx_isp_get_ae_algo_handle(struct tx_isp_module *module, unsigned long
 	info->fps = vin->fps;
 	info->width = vin->vi_max_width;
 	info->height = vin->vi_max_height;
+	tisp_life_unlock();
 
 	if (private_copy_to_user((void __user *)arg, info, sizeof(*info))) {
 		ISP_ERROR("[ %s:%d ] copy to user error\n", __func__, __LINE__);
@@ -1074,15 +1107,27 @@ exit:
 
 static int tx_isp_set_ae_algo_handle(struct tx_isp_module *module, unsigned long arg)
 {
+	struct tx_isp_core_device *core = tx_isp_get_core_device(module);
 	struct tisp_ae_algo_result result;
+	int ret = 0;
 
 	if (private_copy_from_user(&result, (void __user *)arg, sizeof(result))) {
 		ISP_ERROR("[ %s:%d ] copy from user error\n", __func__, __LINE__);
 		return -EFAULT;
 	}
-	if (result.change == 1 && result.vinum < TISP_ALGO_NUM)
-		tisp_ae_algo_handle(result.vinum, (void *)&result);
-	return 0;
+	if (result.change == 1) {
+		if (result.vinum >= TISP_ALGO_NUM)
+			return -EINVAL;
+		/* it calls the sensor's functions: was not checked */
+		if (tisp_hold(result.vinum, TISP_NEED_FW))
+			return -EPERM;
+		if (core && core->vin[result.vinum].attr)
+			tisp_ae_algo_handle(result.vinum, (void *)&result);
+		else
+			ret = -EPERM;
+		tisp_life_unlock();
+	}
+	return ret;
 }
 
 static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, unsigned long arg)
@@ -1102,7 +1147,7 @@ static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, unsigned long a
 		return -EPERM;
 	}
 	vinum = func.vinum;
-	if (!core || vinum >= TISP_ALGO_NUM || !core->vin[vinum].attr)
+	if (!core || vinum >= TISP_ALGO_NUM)
 		return -EINVAL;
 
 	info = private_kmalloc(sizeof(*info), GFP_KERNEL);
@@ -1110,15 +1155,21 @@ static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, unsigned long a
 		return -ENOMEM;
 	memset(info, 0, sizeof(*info));
 	private_mutex_lock(&algo_mlock);
+	tisp_life_lock();
+	attr = core->vin[vinum].attr;	/* there from S_INPUT on, until the sensor is stopped */
+	if (!attr) {
+		tisp_life_unlock();
+		private_mutex_unlock(&algo_mlock);
+		private_kfree(info);
+		return -EINVAL;
+	}
 	private_kfree(ae_info_mine[vinum]);
 	ae_info_mine[vinum] = info;
-	private_mutex_unlock(&algo_mlock);
 
 	/* before the interrupt thread may complete it */
 	private_init_completion(&ae_algo_comp[vinum]);
 	tisp_ae_algo_init(vinum, 1, (void *)&func);
 
-	attr = core->vin[vinum].attr;
 	func.fps = core->vin[vinum].fps;
 	func.integration_time = attr->integration_time;
 	func.again = tisp_math_exp2(attr->again, 16, 10);
@@ -1132,6 +1183,8 @@ static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, unsigned long a
 		func.isp_dgain = system_reg_read(ISP_AE_DGAIN_WDR(vinum)) & 0xffff;
 		func.isp_dgain_short = system_reg_read(ISP_AE_DGAIN_WDR_SHORT(vinum)) & 0xffff;
 	}
+	tisp_life_unlock();
+	private_mutex_unlock(&algo_mlock);
 
 	if (private_copy_to_user((void __user *)arg, &func, sizeof(func))) {
 		ISP_ERROR("[ %s:%d ] copy to user error\n", __func__, __LINE__);
@@ -1171,7 +1224,8 @@ static int tx_isp_get_awb_algo_handle(struct tx_isp_module *module, unsigned lon
 
 	private_mutex_lock(&algo_mlock);
 	info = awb_info_mine[vinum];
-	if (!info) {
+	/* the firmware may have stopped since: was not checked */
+	if (!info || tisp_hold(vinum, TOP_BYPASS_AWB | TISP_NEED_TUNING)) {
 		ret = -EPERM;
 		goto exit;
 	}
@@ -1182,6 +1236,7 @@ static int tx_isp_get_awb_algo_handle(struct tx_isp_module *module, unsigned lon
 	info->global = statis.global;
 	info->weighted = statis.weighted;
 	tisp_g_awb_statis_attr(vinum, info->zone);
+	tisp_life_unlock();
 
 	if (private_copy_to_user((void __user *)arg, info, sizeof(*info))) {
 		ISP_ERROR("[ %s:%d ] copy to user error\n", __func__, __LINE__);
@@ -1200,8 +1255,14 @@ static int tx_isp_set_awb_algo_handle(struct tx_isp_module *module, unsigned lon
 		ISP_ERROR("[ %s:%d ] copy from user error\n", __func__, __LINE__);
 		return -EFAULT;
 	}
-	if (result.change == 1 && result.vinum < TISP_ALGO_NUM)
+	if (result.change == 1) {
+		if (result.vinum >= TISP_ALGO_NUM)
+			return -EINVAL;
+		if (tisp_hold(result.vinum, TOP_BYPASS_AWB | TISP_NEED_TUNING))	/* was not checked */
+			return -EPERM;
 		tisp_awb_algo_handle(result.vinum, (void *)&result);
+		tisp_life_unlock();
+	}
 	return 0;
 }
 
@@ -1226,12 +1287,18 @@ static int tx_isp_set_awb_algo_open(struct tx_isp_module *module, unsigned long 
 		return -ENOMEM;
 	memset(info, 0, sizeof(*info));
 	private_mutex_lock(&algo_mlock);
+	if (tisp_hold(func.vinum, TOP_BYPASS_AWB)) {	/* was not checked */
+		private_mutex_unlock(&algo_mlock);
+		private_kfree(info);
+		return -EPERM;
+	}
 	private_kfree(awb_info_mine[func.vinum]);
 	awb_info_mine[func.vinum] = info;
-	private_mutex_unlock(&algo_mlock);
 
 	private_init_completion(&awb_algo_comp[func.vinum]);
 	tisp_awb_algo_init(func.vinum, 1, (void *)&func);
+	tisp_life_unlock();
+	private_mutex_unlock(&algo_mlock);
 
 	if (private_copy_to_user((void __user *)arg, &func, sizeof(func))) {
 		ISP_ERROR("[ %s:%d ] copy to user error\n", __func__, __LINE__);

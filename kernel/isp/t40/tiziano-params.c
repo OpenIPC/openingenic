@@ -207,6 +207,7 @@ int tisp_reg_map_get(u32 addr, struct tisp_par *par, u32 *size)
 	return 0;
 }
 
+/* -EPERM: a block is switched whose module was not started, or was stopped */
 int tisp_reg_map_set(int dev, struct tisp_par *par)
 {
 	u32 addr, value, changed, reg;
@@ -228,10 +229,14 @@ int tisp_reg_map_set(int dev, struct tisp_par *par)
 		}
 		if (changed & TOP_BYPASS_LCE) {
 			if (value & TOP_BYPASS_LCE) {
+				if (!tisp_has(dev, TOP_BYPASS_LCE))
+					return -EPERM;
 				tisp_lce_clear_stat_ram(dev);
 				tisp_lce_top_change_state(dev);
 			}
 		} else if (changed & TOP_BYPASS_ADR) {
+			if (!tisp_has(dev, TOP_BYPASS_LCE))
+				return -EPERM;
 			tisp_lce_top_change_state(dev);
 		}
 	}
@@ -316,14 +321,15 @@ static void tisp_get_par_process(struct tisp_par *par)
 	}
 }
 
-static void tisp_set_par_process(struct tisp_par *par)
+static int tisp_set_par_process(struct tisp_par *par)
 {
 	switch (par->id) {
 	case TISP_PAR_LSC:
 		tisp_lsc_param_array_set(par->dev, par->arg, par->data);
 		break;
 	case TISP_PAR_REG:
-		tisp_reg_map_set(par->dev, par);
+		if (tisp_reg_map_set(par->dev, par) == -EPERM)	/* others don't tell */
+			return -EPERM;
 		break;
 	default:
 		if (par->id < TISP_PAR_NUM && par_funcs[par->id].set)
@@ -332,12 +338,65 @@ static void tisp_set_par_process(struct tisp_par *par)
 			ISP_ERROR("[ %s:%d ] Have no this ID(%d)\n", __func__, __LINE__, par->id);
 		break;
 	}
+	return 0;
+}
+
+/*
+ * What the firmware must have for a request, see tisp_hold().  Without it the
+ * request returns -EPERM; the original uses null pointers and freed memory.
+ */
+static u32 tisp_par_need(unsigned int cmd, const struct tisp_par *par)
+{
+	static const u32 need[TISP_PAR_NUM] = {
+		[TISP_PAR_BLC] = TOP_BYPASS_BLC,
+		[TISP_PAR_LSC] = TOP_BYPASS_LSC,
+		[TISP_PAR_WDR] = TOP_BYPASS_WDR,
+		[TISP_PAR_DPC] = TOP_BYPASS_DPC,
+		[TISP_PAR_GIB] = TOP_BYPASS_GIB,
+		[TISP_PAR_ADR] = TOP_BYPASS_ADR,
+		[TISP_PAR_DMSC] = TOP_BYPASS_DMSC,
+		[TISP_PAR_CCM] = TOP_BYPASS_CCM,
+		[TISP_PAR_GAMMA] = TOP_BYPASS_GAMMA,
+		[TISP_PAR_DEFOG] = TOP_BYPASS_DEFOG,
+		[TISP_PAR_LCE] = TOP_BYPASS_LCE,
+		[TISP_PAR_MDNS] = TOP_BYPASS_MDNS,
+		[TISP_PAR_YDNS] = TOP_BYPASS_YDNS,
+		[TISP_PAR_CDNS] = TOP_BYPASS_CDNS,
+		[TISP_PAR_BCSH] = TOP_BYPASS_BCSH,
+		[TISP_PAR_CLM] = TOP_BYPASS_CLM,
+		[TISP_PAR_YSP] = TOP_BYPASS_YSP,
+		[TISP_PAR_SDNS] = TOP_BYPASS_SDNS,
+		[TISP_PAR_AF] = TISP_NEED_AF,
+		[TISP_PAR_HLDC] = TOP_BYPASS_HLDC,
+		[TISP_PAR_AE] = TISP_NEED_AE,
+		[TISP_PAR_AWB] = TOP_BYPASS_AWB,
+		[TISP_PAR_TSTP] = TISP_NEED_FW,
+	};
+
+	switch (cmd) {
+	case TISP_IOC_GET_PAR:
+		if (par->id == TISP_PAR_DATA_INFO && par->arg == TISP_DATA_AE)
+			return TISP_NEED_AE | TISP_NEED_TUNING;
+		if (par->id == TISP_PAR_DATA_INFO && par->arg == TISP_DATA_AWB)
+			return TOP_BYPASS_AWB;
+		/* fall through */
+	case TISP_IOC_SET_PAR:
+		return par->id < TISP_PAR_NUM ? need[par->id] : 0;
+	case TISP_IOC_SET_AE:
+	case TISP_IOC_SET_AE_MINMAX:
+		return TISP_NEED_AE;
+	case TISP_IOC_GET_AWB:
+	case TISP_IOC_SET_AWB:
+		return TOP_BYPASS_AWB;
+	}
+	return 0;
 }
 
 static long tisp_code_tuning_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	void __user *argp = (void __user *)arg;
 	struct tisp_par *par = filp->private_data;
+	int ret = 0;
 
 	if (_IOC_TYPE(cmd) != TISP_IOC_MAGIC) {
 		ISP_ERROR("_IOC_TYPE error !!! cmd is %d\n", cmd);
@@ -370,22 +429,25 @@ static long tisp_code_tuning_ioctl(struct file *filp, unsigned int cmd, unsigned
 		return -EINVAL;
 	}
 
+	/* also against a stop on another CPU meanwhile */
+	if (tisp_hold(par->dev, tisp_par_need(cmd, par)))
+		return -EPERM;
 	switch (cmd) {
 	case TISP_IOC_SET_PAR:
-		tisp_set_par_process(par);
-		return 0;
+		ret = tisp_set_par_process(par);
+		break;
 	case TISP_IOC_GET_DPC:
 		ISP_ERROR("tisp ioc get dpc \n");
-		return 0;
+		break;
 	case TISP_IOC_SET_AE:
 		tisp_set_ae_info(par);
-		return 0;
+		break;
 	case TISP_IOC_SET_AE_MINMAX:
 		tisp_set_ae_minmax(par);
-		return 0;
+		break;
 	case TISP_IOC_SET_AWB:
 		tisp_set_awb_info(par);
-		return 0;
+		break;
 	case TISP_IOC_GET_PAR:
 		tisp_get_par_process(par);
 		break;
@@ -397,8 +459,12 @@ static long tisp_code_tuning_ioctl(struct file *filp, unsigned int cmd, unsigned
 		tisp_get_awb_info(par);
 		break;
 	default:
-		return -EINVAL;
+		ret = -EINVAL;
+		break;
 	}
+	tisp_life_unlock();
+	if (ret || (cmd != TISP_IOC_GET_PAR && cmd != TISP_IOC_GET_AE && cmd != TISP_IOC_GET_AWB))
+		return ret;
 	if (!copy_to_user(argp, par, sizeof(*par)))
 		return 0;
 err_get:

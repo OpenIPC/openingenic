@@ -296,7 +296,9 @@ static int subdev_sensor_ops_set_input(struct tx_isp_subdev *sd, struct tx_isp_i
 				    __func__, __LINE__, sensor->attr.name);
 			return ret;
 		}
+		private_mutex_lock(&vi->mlock);		/* after that it may be released */
 		vi->active[input->vinum] = NULL;
+		private_mutex_unlock(&vi->mlock);
 
 		ret = tx_isp_call_subdev_notify(&sensor->sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, NULL);
 		if (ret != ISP_SUCCESS)
@@ -381,26 +383,37 @@ static int vic_core_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, void *
 	return ret == -ENOIOCTLCMD ? 0 : ret;
 }
 
+/* The mlock is held, so that the sensor isn't released meanwhile on another CPU. */
 static int tx_isp_vin_g_register(struct tx_isp_subdev *sd, struct tx_isp_dbg_register *reg)
 {
-	struct tx_isp_sensor *sensor = vin_active(sd_to_vin_device(sd), reg->sensor_id);
+	struct tx_isp_vin_device *vi = sd_to_vin_device(sd);
+	struct tx_isp_sensor *sensor;
+	int ret = -EPERM;
 
-	if (!sensor) {
+	private_mutex_lock(&vi->mlock);
+	sensor = vin_active(vi, reg->sensor_id);
+	if (!sensor)
 		ISP_WARNING("[ %s:%d ] Don't have active sensor!\n", __func__, __LINE__);
-		return -EPERM;
-	}
-	return tx_isp_subdev_call(&sensor->sd, core, g_register, reg);
+	else
+		ret = tx_isp_subdev_call(&sensor->sd, core, g_register, reg);
+	private_mutex_unlock(&vi->mlock);
+	return ret;
 }
 
 static int tx_isp_vin_s_register(struct tx_isp_subdev *sd, const struct tx_isp_dbg_register *reg)
 {
-	struct tx_isp_sensor *sensor = vin_active(sd_to_vin_device(sd), reg->sensor_id);
+	struct tx_isp_vin_device *vi = sd_to_vin_device(sd);
+	struct tx_isp_sensor *sensor;
+	int ret = -EPERM;
 
-	if (!sensor) {
+	private_mutex_lock(&vi->mlock);
+	sensor = vin_active(vi, reg->sensor_id);
+	if (!sensor)
 		ISP_WARNING("[ %s:%d ] Don't have active sensor!\n", __func__, __LINE__);
-		return -EPERM;
-	}
-	return tx_isp_subdev_call(&sensor->sd, core, s_register, reg);
+	else
+		ret = tx_isp_subdev_call(&sensor->sd, core, s_register, reg);
+	private_mutex_unlock(&vi->mlock);
+	return ret;
 }
 
 /* sensors that are masters or slaves of each other start together, with the last one */
@@ -563,6 +576,7 @@ static int subdev_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, v
 	struct tx_isp_vin_device *vi = sd_to_vin_device(sd);
 	struct tx_isp_sensor *sensor;
 	int vinum, ret = 0;
+	bool lock;
 
 	switch(cmd){
 		case TX_ISP_EVENT_SENSOR_ENUM_INPUT:
@@ -601,6 +615,16 @@ static int subdev_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, v
 				vinum = ((struct tx_isp_initarg *)arg)->vinum;
 			else
 				vinum = *(int *)arg;
+			/*
+			 * These come from the user, see tx_isp_vin_g_register().  The
+			 * sensor's driver answers with SYNC_SENSOR_ATTR, which is not
+			 * for this device.  The others come from the core's works, for
+			 * each picture: they don't wait for another sensor's.
+			 */
+			lock = cmd == TX_ISP_EVENT_SENSOR_FPS || cmd == TX_ISP_EVENT_SENSOR_WDR ||
+			       cmd == TX_ISP_EVENT_SENSOR_WDR_STOP;
+			if (lock)
+				private_mutex_lock(&vi->mlock);
 			sensor = vin_active(vi, vinum);
 			if(sensor){
 				ret = tx_isp_subdev_call(&sensor->sd, sensor, ioctl, cmd, arg);
@@ -608,6 +632,8 @@ static int subdev_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, v
 				ISP_WARNING("[ %s:%d ] Don't have active sensor!\n", __func__, __LINE__);
 				ret = -EPERM;
 			}
+			if (lock)
+				private_mutex_unlock(&vi->mlock);
 		break;
 	}
 	ret = ret == -ENOIOCTLCMD ? 0 : ret;
@@ -693,6 +719,7 @@ static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer,
 	}
 
 	memset(&dbg, 0, sizeof(dbg));
+	private_mutex_lock(&vi->mlock);		/* see tx_isp_vin_g_register() */
 	if (!strncmp(buf, "r sen_reg", sizeof("r sen_reg") - 1)) {
 		p = video_input_cmd_args(buf + strlen("r sen_reg"), &vinum);
 		reg = private_simple_strtoull(p, NULL, 0);
@@ -722,6 +749,7 @@ static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer,
 		else
 			sprintf(video_input_cmd_buf[vinum], "reg:0x%x, value:null, state:%s %s", reg, "write", "failed");
 	}
+	private_mutex_unlock(&vi->mlock);
 out:
 	private_kfree(buf);
 	return ret;

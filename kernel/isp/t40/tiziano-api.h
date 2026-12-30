@@ -396,12 +396,13 @@ extern struct tisp_tuning_attr *tisp_tattr;
 
 int tisp_enable_tuning(void);
 void tisp_disable_tuning(void);
+void tisp_free_tuning(void);
 /* never NULL: neutral settings while the tuning device is closed */
 struct tisp_tuning_attr *tisp_get_tuning(void);
 
 int tisp_day_or_night_s_ctrl(int dev, int mode);
 int tisp_day_or_night_g_ctrl(int dev);
-void tisp_s_module_control(int dev, u32 bypass);
+int tisp_s_module_control(int dev, u32 bypass);
 void tisp_g_module_control(int dev, u32 *bypass);
 int tisp_hv_flip_enable(int dev, int mode);
 void tisp_hv_flip_get(void);

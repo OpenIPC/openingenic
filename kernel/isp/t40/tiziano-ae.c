@@ -1837,16 +1837,20 @@ static void ae_short_ev_alloc(struct ae_pipe *ae)
 	flags->short_first = false;
 }
 
+/* a program does the exposure control; it may start or stop that while a frame is processed */
+static bool ae_is_custom(const struct ae_pipe *ae)
+{
+	return ACCESS_ONCE(ae->custom.enable);
+}
+
 /* the hardware has written a histogram, the last part of a frame's statistics */
 static void ae_process(struct ae_pipe *ae)
 {
-	bool custom = ae->custom.enable;
-
 	if (ae->state->statis_type == AE_STATIS_LONG) {
-		if (!custom)
+		if (!ae_is_custom(ae))
 			tisp_ae_long_ctrls_update(ae);
 		tisp_ae_long_alogrithm(ae);
-		if (!custom) {
+		if (!ae_is_custom(ae)) {
 			ae_long_ev_alloc(ae);
 			if (ae->wdr_en == 1 && !(system_reg_read(ISP_WDR_CTL) & WDR_SHORT_STATIS(ae->dev))) {
 				tisp_ae_short_ctrls_update(ae);
@@ -1855,13 +1859,14 @@ static void ae_process(struct ae_pipe *ae)
 		}
 		ae_update_user_statis(ae);
 	} else {
-		if (!custom)
+		if (!ae_is_custom(ae))
 			tisp_ae_short_ctrls_update(ae);
 		tisp_ae_short_weight_mean2(ae);
-		if (!custom)
+		if (!ae_is_custom(ae))
 			ae_short_ev_alloc(ae);
 	}
-	if (custom)
+	/* it may have begun to wait for this frame since the start */
+	if (ae_is_custom(ae))
 		private_complete(&ae_algo_comp[ae->dev]);
 }
 
@@ -1887,6 +1892,8 @@ static void ae_deinit(struct ae_pipe *ae)
 		private_vfree(ae->param);
 	if (aeShowPar[ae->dev])
 		private_vfree(aeShowPar[ae->dev]);
+	/* others read through these: still pointed into ae->param */
+	memset(&ae->now, 0, sizeof(ae->now));
 	ae->state = NULL;
 	ae->param = NULL;
 	aeShowPar[ae->dev] = NULL;

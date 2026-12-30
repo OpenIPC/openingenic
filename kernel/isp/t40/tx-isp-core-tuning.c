@@ -126,8 +126,8 @@ union tuning_arg {
 /* for isp_frame_done_wait(): of the first sensor, and of the others */
 DECLARE_WAIT_QUEUE_HEAD(frame_done_wq);
 DECLARE_WAIT_QUEUE_HEAD(frame_done_wq_sec);
-int frame_done_cond;
-int frame_done_cond_sec;
+volatile int frame_done_cond;
+volatile int frame_done_cond_sec;
 u64 frame_done_cnt[TUNING_VIN_NUM];
 
 static struct tx_isp_core_device *tuning_to_core(struct isp_core_tuning_driver *tuning)
@@ -206,7 +206,69 @@ static unsigned int tuning_arg_size(u32 id, bool get)
 	return 0;
 }
 
+/*
+ * What the firmware must have for a control, see tisp_hold().  Without it the
+ * control returns -EPERM; the original goes through a null pointer, or reads
+ * and writes memory that was freed when the sensor stopped.  The tuning
+ * attributes are missing when all sensors have stopped since the device was
+ * opened, also if one runs again.  A control that is not here needs nothing.
+ */
+static u32 tuning_need(u32 id, bool get)
+{
+	static const struct {
+		u32 id;
+		u32 set;
+		u32 get;
+	} need[] = {
+#define NEED(block)	(TOP_BYPASS_##block)
+#define T		TISP_NEED_TUNING
+		{ ISP_CTRL_STATIS_CONFIG,	T,			T },
+		{ ISP_CTRL_AWB,			NEED(AWB) | T,		NEED(AWB) | T },
+		{ ISP_CTRL_AWB_STATIS,		0,			NEED(AWB) },
+		{ ISP_CTRL_AWB_WEIGHT,		NEED(AWB),		NEED(AWB) },
+		{ ISP_CTRL_AWB_GLOBAL_STATIS,	0,			NEED(AWB) },
+		{ ISP_CTRL_AE_WEIGHT,		TISP_NEED_AE | T,	TISP_NEED_AE | T },
+		{ ISP_CTRL_AE_STATIS,		0,			TISP_NEED_AE | T },
+		{ ISP_CTRL_AE_EXPOSURE,		TISP_NEED_AE | T,	T },
+		{ ISP_CTRL_AE_SCENCE,		TISP_NEED_AE,		TISP_NEED_AE },
+		{ ISP_CTRL_AE_FACE,		TISP_NEED_AE,		0 },
+		{ ISP_CTRL_AF_WEIGHT,		TISP_NEED_AF,		TISP_NEED_FW },
+		{ ISP_CTRL_AF_METRIC,		0,			TISP_NEED_AF },
+		{ ISP_CTRL_GAMMA,		NEED(GAMMA),		NEED(GAMMA) },
+		{ ISP_CTRL_WDR_OUTPUT,		NEED(WDR),		NEED(WDR) },
+		{ ISP_CTRL_MODULE_CONTROL,	TISP_NEED_FW,		0 },
+		{ ISP_CTRL_CCM,			NEED(CCM),		0 },
+		{ ISP_CTRL_HUE,			NEED(BCSH) | T,		0 },
+		{ ISP_CTRL_BRIGHTNESS,		NEED(BCSH) | T,		0 },
+		{ ISP_CTRL_SATURATION,		NEED(BCSH) | T,		0 },
+		{ ISP_CTRL_CONTRAST,		NEED(BCSH) | T,		0 },
+		{ ISP_CTRL_CSC,			NEED(BCSH),		0 },
+		{ ISP_CTRL_FIXED_CONTRAST,	NEED(BCSH),		0 },
+		{ ISP_CTRL_SHARPNESS,		NEED(DMSC) | T,		0 },
+		{ ISP_CTRL_HLDC,		NEED(HLDC),		0 },
+		{ ISP_CTRL_MODULE_RATIO,	TISP_NEED_FW | T,	T },
+#undef T
+#undef NEED
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(need); i++)
+		if (need[i].id == id)
+			return get ? need[i].get : need[i].set;
+	return 0;
+}
+
 /* --------------------------------- set ---------------------------------- */
+
+static int isp_fps_hold(int vinum, struct isp_core_tuning_driver *tuning)
+{
+	if (tisp_hold(vinum, TISP_NEED_FW | TISP_NEED_TUNING))
+		return -EPERM;
+	if (tuning_to_core(tuning)->vin[vinum].attr)
+		return 0;
+	tisp_life_unlock();
+	return -EPERM;
+}
 
 static int isp_fps_set(int vinum, struct isp_core_tuning_driver *tuning, unsigned int fps)
 {
@@ -215,13 +277,20 @@ static int isp_fps_set(int vinum, struct isp_core_tuning_driver *tuning, unsigne
 
 	if (fps == tuning_to_core(tuning)->vin[vinum].fps)
 		return 0;
+	/* what tisp_set_fps() needs, and the sensor; was not checked */
+	if (isp_fps_hold(vinum, tuning))
+		return -EPERM;
+	tisp_life_unlock();		/* the sensor's driver calls the core's */
 	ret = tx_isp_call_subdev_notify(tuning->parent, TX_ISP_EVENT_SENSOR_FPS, &value);
 	if (ret) {
 		ISP_WARNING("Failed to set sensor fps=%u, ret=%d\n", fps, ret);
 		return ret;
 	}
+	if (isp_fps_hold(vinum, tuning))
+		return -EPERM;
 	tisp_set_fps(vinum, fps);
 	tuning->ctrls[vinum].fps = fps;
+	tisp_life_unlock();
 	return 0;
 }
 
@@ -305,6 +374,8 @@ static int isp_switch_bin(int vinum, struct tx_isp_core_device *core, struct tis
 		ISP_ERROR("[ %s:%d ] The camera is not activated!!!\n", __func__, __LINE__);
 		return 0;
 	}
+	if (!tisp_has(vinum, TISP_NEED_FW | TISP_NEED_TUNING))		/* was not checked */
+		return -EPERM;
 	ret = tisp_switch_bin(vinum, bin);
 	core->isp_daynight_switch[vinum] = 1;
 	if (ret)
@@ -312,7 +383,7 @@ static int isp_switch_bin(int vinum, struct tx_isp_core_device *core, struct tis
 	return ret;
 }
 
-static void isp_hldc_set(int vinum, struct tx_isp_core_device *core, struct tisp_hldc_attr *hldc)
+static int isp_hldc_set(int vinum, struct tx_isp_core_device *core, struct tisp_hldc_attr *hldc)
 {
 	u32 bypass;
 
@@ -320,7 +391,7 @@ static void isp_hldc_set(int vinum, struct tx_isp_core_device *core, struct tisp
 	hldc->height = core->vin[vinum].vi_max_height;
 	tisp_s_hldc_attr(vinum, hldc);
 	tisp_g_module_control(vinum, &bypass);
-	tisp_s_module_control(vinum, bypass & ~MODULE_BYPASS_HLDC);
+	return tisp_s_module_control(vinum, bypass & ~MODULE_BYPASS_HLDC);
 }
 
 static int tx_isp_core_ops_s_ctrl(int vinum, struct isp_core_tuning_driver *tuning,
@@ -354,6 +425,10 @@ static int tx_isp_core_ops_s_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 		ret = 0;	/* these two go on with what they got */
 	}
 
+	/* also against a stop on another CPU meanwhile */
+	ret = tisp_hold(vinum, tuning_need(ctrl->id, false));
+	if (ret)
+		goto exit;
 	switch (ctrl->id) {
 	case ISP_CTRL_CONTRAST:
 		tisp_set_contrast(vinum, arg->byte);
@@ -426,7 +501,7 @@ static int tx_isp_core_ops_s_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 		isp_day_night_set(vinum, tuning, arg->value);
 		break;
 	case ISP_CTRL_MODULE_CONTROL:
-		tisp_s_module_control(vinum, arg->value);
+		ret = tisp_s_module_control(vinum, arg->value);
 		break;
 	case ISP_CTRL_MODULE_RATIO:
 		ret = tisp_s_module_ratio_attr(vinum, &arg->ratio);
@@ -435,7 +510,7 @@ static int tx_isp_core_ops_s_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 		ret = isp_switch_bin(vinum, core, &arg->bin);
 		break;
 	case ISP_CTRL_HLDC:
-		isp_hldc_set(vinum, core, &arg->hldc);
+		ret = isp_hldc_set(vinum, core, &arg->hldc);
 		break;
 
 	/* The scalers take the new settings after a frame, see the counters' use. */
@@ -466,6 +541,8 @@ static int tx_isp_core_ops_s_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 		core->draw_update[vinum] += 2;
 		break;
 	}
+	tisp_life_unlock();
+exit:
 	if (ret)
 		ISP_WARNING("[ %s:%d ] set control 0x%x failed!!!\n", __func__, __LINE__, ctrl->id);
 	private_kfree(arg);
@@ -474,15 +551,16 @@ static int tx_isp_core_ops_s_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 
 /* --------------------------------- get ---------------------------------- */
 
-static void isp_sensor_get(struct tx_isp_video_in *vin, struct tuning_sensor *sensor)
+static int isp_sensor_get(struct tx_isp_video_in *vin, struct tuning_sensor *sensor)
 {
-	if (!vin->attr)
-		return;
+	if (!vin->attr)		/* was not checked */
+		return -EPERM;
 	sensor->total_width = vin->attr->total_width;
 	sensor->total_height = vin->attr->total_height;
 	sensor->fps = vin->fps;
 	sensor->width = vin->vi_max_width;
 	sensor->height = vin->vi_max_height;
+	return 0;
 }
 
 /* Waits for the end of the sensor's next frame.  count: how many there were */
@@ -541,6 +619,17 @@ static int tx_isp_core_ops_g_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 		return -ENOMEM;
 	memset(arg, 0, max_t(size_t, size, sizeof(*arg)));
 
+	if (ctrl->id == ISP_CTRL_WAIT_FRAME) {		/* without the lock */
+		ret = private_copy_from_user(&arg->wait_frame, (void __user *)ctrl->value, size);
+		if (!ret) {
+			isp_frame_done_wait(vinum, arg->wait_frame.timeout, &arg->wait_frame.count);
+			arg->wait_frame.reserved[0] = 0;
+		}
+		goto exit;
+	}
+	ret = tisp_hold(vinum, tuning_need(ctrl->id, true));
+	if (ret)
+		goto exit;
 	switch (ctrl->id) {
 	case ISP_CTRL_STATIS_CONFIG:
 		ret = tisp_g_statis_config_attr(vinum, &arg->statis_config);
@@ -610,14 +699,7 @@ static int tx_isp_core_ops_g_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 		tisp_g_module_control(vinum, &arg->value);
 		break;
 	case ISP_CTRL_SENSOR:
-		isp_sensor_get(&core->vin[vinum], &arg->sensor);
-		break;
-	case ISP_CTRL_WAIT_FRAME:
-		ret = private_copy_from_user(&arg->wait_frame, (void __user *)ctrl->value, size);
-		if (ret)
-			break;
-		isp_frame_done_wait(vinum, arg->wait_frame.timeout, &arg->wait_frame.count);
-		arg->wait_frame.reserved[0] = 0;
+		ret = isp_sensor_get(&core->vin[vinum], &arg->sensor);
 		break;
 
 	case ISP_CTRL_AUTOZOOM:
@@ -636,7 +718,8 @@ static int tx_isp_core_ops_g_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 		ret = tisp_g_draw_attr(vinum, &arg->draw);
 		break;
 	}
-
+	tisp_life_unlock();
+exit:
 	if (ret) {
 		ISP_WARNING("[ %s:%d ] get control 0x%x failed!!!\n", __func__, __LINE__, ctrl->id);
 	} else {

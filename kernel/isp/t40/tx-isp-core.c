@@ -132,6 +132,8 @@ static const unsigned int isp_statis_irq[] = {
 };
 static unsigned int isp_statis_cnt[ISP_CORE_PIPE_NUM][ARRAY_SIZE(isp_statis_irq)];
 
+static bool raw_stream[ISP_CORE_VIN_NUM];	/* the raw pipe of a sensor is at work */
+
 static struct frame_channel_format isp_output_fmt[] = {
 	{ "YUV 4:2:0 semi planar, Y/CbCr", TISP_VO_FMT_YUV_SEMIPLANAR_420, 12 },
 	{ "YUV 4:2:0 semi planar, Y/CrCb", TISP_VO_FMT_YVU_SEMIPLANAR_420, 12 },
@@ -869,6 +871,14 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 	if (!core || IS_ERR_OR_NULL(chan) || IS_ERR_OR_NULL(fmt))
 		return -EINVAL;
 	if (core->bypass[chan->vinum] == 1) {
+		/*
+		 * The original made the pipe anew also while it streamed: the
+		 * interrupt called a cleared priv_dqbuf, and the DMA had buffers
+		 * at address 0.  libimp sets the format only of a channel that it
+		 * has just opened, before REQBUFS and STREAMON.
+		 */
+		if (raw_stream[chan->vinum])
+			return -EBUSY;
 		ispcore_create_raw_pipe(pad->sd, chan->vinum, fmt->pix.pixelformat);
 		return 0;
 	}
@@ -919,8 +929,16 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 static int ispcore_raw_pipe_s_stream(struct tx_isp_core_device *core, int vinum, int enable)
 {
 	struct priv_pipe *pipe = &core->raw_pipe[vinum];
+	int ret;
 
-	return pipe->priv_s_stream ? pipe->priv_s_stream(pipe->priv_vic, vinum, enable) : 0;
+	if (!pipe->priv_s_stream)
+		return 0;
+	if (enable)
+		raw_stream[vinum] = true;
+	ret = pipe->priv_s_stream(pipe->priv_vic, vinum, enable);
+	if (ret || !enable)
+		raw_stream[vinum] = false;
+	return ret;
 }
 
 static int ispcore_frame_channel_streamon(struct tx_isp_subdev_pad *pad)
@@ -1108,13 +1126,16 @@ static int ispcore_frame_channel_freebufs(struct tx_isp_subdev_pad *pad, void *d
 	struct priv_pipe *pipe;
 	unsigned long flags = 0;
 	bool joint;
+	int ret;
 
 	if (!core || IS_ERR_OR_NULL(chan))
 		return -EINVAL;
 	joint = isp_joint_mode(core) != 0;
 	if (core->bypass[chan->vinum] == 1) {
 		pipe = &core->raw_pipe[chan->vinum];
-		return pipe->priv_clearbuf ? pipe->priv_clearbuf(pipe->priv_vic, chan->vinum, data) : 0;
+		ret = pipe->priv_clearbuf ? pipe->priv_clearbuf(pipe->priv_vic, chan->vinum, data) : 0;
+		raw_stream[chan->vinum] = false;	/* that stops it, too */
+		return ret;
 	}
 	if (pad->link.flag & TX_ISP_PADLINK_LFB)
 		return 0;
@@ -1192,13 +1213,23 @@ static int ispcore_sync_sensor_attr(struct tx_isp_subdev *sd, void *arg)
 	struct tx_isp_core_device *core = sd_to_core(sd);
 	struct tx_isp_video_in *vin = arg;
 	struct tisp_sensor_info info;
+	int i;
 
 	if (!core) {
 		ISP_ERROR("[ %s:%d ] The parameter is invalid!\n", __func__, __LINE__);
 		return -EINVAL;
 	}
 	if (!vin) {
-		memset(core->vin, 0, sizeof(core->vin));
+		/*
+		 * The sensor that sends this is gone.  The original forgets them
+		 * all, also one that still runs: its AE then goes through a null
+		 * pointer.
+		 */
+		tisp_life_lock();
+		for (i = 0; i < ISP_CORE_VIN_NUM; i++)
+			if (core->state[i] < TX_ISP_MODULE_INIT)
+				memset(&core->vin[i], 0, sizeof(core->vin[i]));
+		tisp_life_unlock();
 		return 0;
 	}
 	/* the number comes from the application */
@@ -1206,9 +1237,11 @@ static int ispcore_sync_sensor_attr(struct tx_isp_subdev *sd, void *arg)
 		ISP_ERROR("[ %s:%d ] The parameter is invalid!\n", __func__, __LINE__);
 		return -EINVAL;
 	}
+	tisp_life_lock();	/* others use the pointers in it */
 	memcpy(&core->vin[vin->info->sensor_id], vin, sizeof(*vin));
 	ispcore_fill_sensor_info(vin, &info);
 	tiziano_sync_sensor_attr(&info);
+	tisp_life_unlock();
 	return 0;
 }
 
@@ -1724,6 +1757,7 @@ static void isp_antiflicker_show(struct seq_file *m, int dev)
 	private_kfree(nodes);
 }
 
+/* with the firmware held */
 static void isp_dev_info_show(struct seq_file *m, struct tx_isp_core_device *core, int dev)
 {
 	struct tx_isp_video_in *vin = &core->vin[dev];
@@ -1735,8 +1769,7 @@ static void isp_dev_info_show(struct seq_file *m, struct tx_isp_core_device *cor
 	u32 lce[ISP_CORE_PIPE_NUM];
 	int day_night;
 
-	/* the tuning attributes come and go with the first sensor */
-	if (!tattr || !vin->attr || !vin->info)
+	if (!vin->attr || !vin->info)
 		return;
 	bin = &tattr->bin[dev];
 	tisp_lce_get_debug(lce);
@@ -1805,8 +1838,11 @@ static int isp_info_show(struct seq_file *m, struct tx_isp_core_device *core)
 		private_seq_printf(m, "****************** ISP( %d ) INFO **********************\n", dev);
 		if (core->state[dev] < TX_ISP_MODULE_RUNNING)
 			private_seq_printf(m, "This ISP( %d ) Don't Wrok\n", dev);
-		else
+		else if (!tisp_hold(dev, TISP_NEED_AE | TOP_BYPASS_AWB | TISP_NEED_TUNING)) {
+			/* nothing if the tuning device is closed: was not checked */
 			isp_dev_info_show(m, core, dev);
+			tisp_life_unlock();
+		}
 	}
 	private_seq_printf(m, "debug : %d, %d, %d, %d, %d ,%d\n", isp_err, 0, 0, isp_err3,
 			   isp_overflow, isp_breakfrm);
@@ -2068,6 +2104,7 @@ static int __exit tx_isp_core_remove(struct platform_device *pdev)
 	cancel_work_sync(&sec_fd_work);
 	cancel_work_sync(&pre_frame_dequeue);
 	isp_core_tuning_deinit(core->tuning);
+	tisp_free_tuning();
 	sensor_early_exit();
 	ispcore_sd = NULL;
 	private_kfree(core->chans);

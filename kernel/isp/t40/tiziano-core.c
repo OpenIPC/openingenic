@@ -26,6 +26,31 @@ struct tisp_info tispSecdInfo;
 struct tisp_mscaler mscaler_s0;
 struct tisp_mscaler mscaler_s1;
 int tiziano_enable[TISP_DEV_NUM];
+
+/*
+ * The life of all that is only there between tisp_*_init() and tisp_deinit(),
+ * or between tisp_enable_tuning() and tisp_disable_tuning().  Those four hold
+ * the lock, as does everything that comes from user space and uses the memory.
+ * The original has neither the lock nor a check: such calls go through null
+ * pointers before the first start and through freed memory after a stop.
+ *
+ * The lock is taken after tx_isp_device's mlock and after algo_mlock.  It must
+ * not be held while a thread or a work is stopped or something is waited for
+ * that an interrupt does, nor when the sensor's driver is called, since that
+ * may come back to ispcore_sync_sensor_attr().  Interrupts and the firmware's
+ * threads don't take it: they are stopped before tisp_deinit().
+ */
+static DEFINE_MUTEX(tisp_life);
+
+void tisp_life_lock(void)
+{
+	private_mutex_lock(&tisp_life);
+}
+
+void tisp_life_unlock(void)
+{
+	private_mutex_unlock(&tisp_life);
+}
 int deir_en[2];
 
 struct tisp_tuning *tparamsN[2];
@@ -580,6 +605,7 @@ int tisp_core_switch_bin(int dev, struct tisp_bin_switch *bin)
 /* ----------------------------- start and stop --------------------------- */
 
 static int adr_init[2], wdr_init[2];	/* the module was started */
+static bool wdr_running[2];		/* wdr_init stays until tisp_slake_all() */
 
 /* a block's statistics: memory for the hardware, in four parts */
 static int tisp_stat_alloc(struct tisp_stat_buf *buf, u32 addr_reg, u32 size, u32 step)
@@ -745,6 +771,7 @@ static int tisp_wdr_start(void)
 			       tisp_par_info.sensor[0].height) == -ENOMEM)
 		return -ENOMEM;
 	wdr_init[TISP_MAIN] = 1;
+	wdr_running[TISP_MAIN] = true;
 
 	tisp_lsc_wdr_en(TISP_MAIN, 1);
 	tisp_ae_wdr_en(TISP_MAIN, 1);
@@ -813,6 +840,38 @@ static void tisp_bayer_init(int dev, const struct tisp_sensor_info *sensor)
 
 static void tisp_modules_deinit(int dev);
 static void tisp_memory_free(int dev);
+
+/* Is there everything that "need" says?  With the lock held. */
+bool tisp_has(int dev, u32 need)
+{
+	u32 blocks;
+
+	if ((need & TISP_NEED_TUNING) && !tisp_tattr)
+		return false;
+	need &= ~TISP_NEED_TUNING;
+	if (!need)
+		return true;
+	/* the interface knows a third device, for which there is no firmware */
+	if ((unsigned int)dev >= TISP_PIPE_NUM || !tiziano_enable[dev])
+		return false;
+	/* the modules in tisp_modules_init(): only those that the tuning file has */
+	blocks = tparams_status[dev]->day & ~TOP_BYPASS_WDR;
+	if (blocks & TOP_BYPASS_AWB)
+		blocks |= TOP_BYPASS_AWB;
+	if (wdr_running[dev])
+		blocks |= TOP_BYPASS_WDR;
+	return !(need & ~TISP_NEED_FW & ~blocks);
+}
+
+/* Take the lock if there is everything that "need" says, until tisp_life_unlock(). */
+int tisp_hold(int dev, u32 need)
+{
+	tisp_life_lock();
+	if (tisp_has(dev, need))
+		return 0;
+	tisp_life_unlock();
+	return -EPERM;
+}
 
 static int tisp_dev_init(int dev, struct tisp_sensor_info *sensor, char *path)
 {
@@ -919,12 +978,22 @@ static int tisp_dev_init(int dev, struct tisp_sensor_info *sensor, char *path)
 
 int tisp_main_init(struct tisp_sensor_info *sensor, char *path)
 {
-	return tisp_dev_init(TISP_MAIN, sensor, path);
+	int ret;
+
+	tisp_life_lock();
+	ret = tisp_dev_init(TISP_MAIN, sensor, path);
+	tisp_life_unlock();
+	return ret;
 }
 
 int tisp_sec_init(struct tisp_sensor_info *sensor, char *path)
 {
-	return tisp_dev_init(TISP_SEC, sensor, path);
+	int ret;
+
+	tisp_life_lock();
+	ret = tisp_dev_init(TISP_SEC, sensor, path);
+	tisp_life_unlock();
+	return ret;
 }
 
 /* start */
@@ -1091,6 +1160,7 @@ static void tisp_modules_deinit(int dev)
 	TISP_BY_DEV(dev, clm, deinit);
 	TISP_BY_DEV(dev, hldc, deinit);
 	TISP_BY_DEV(dev, tstp, deinit);
+	wdr_running[dev] = false;
 	if (wdr_init[dev] == 1) {
 		if (dev == TISP_MAIN)
 			tisp_wdr_main_deinit();
@@ -1129,6 +1199,7 @@ int tisp_deinit(int dev)
 		return 0;
 	}
 
+	tisp_life_lock();
 	if (tiziano_enable[dev])
 		tisp_modules_deinit(dev);
 	tiziano_enable[dev] = 0;
@@ -1136,6 +1207,7 @@ int tisp_deinit(int dev)
 	tisp_memory_free(dev);
 	if (dev == TISP_MAIN)
 		tisp_code_destroy_tuning_node();
+	tisp_life_unlock();
 
 	return 0;
 }

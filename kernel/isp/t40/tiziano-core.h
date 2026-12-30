@@ -391,6 +391,15 @@ extern int cust_mode;
 extern int day_night[2];
 extern int deir_en[2];				/* an RGB-IR sensor */
 extern int tiziano_enable[TISP_DEV_NUM];	/* the device's firmware runs */
+
+/*
+ * What an entry from user space needs: the blocks (1 << enum tisp_block) whose
+ * module must have been started, and
+ */
+#define TISP_NEED_FW		(1u << 29)	/* the firmware's buffers, whatever the blocks */
+#define TISP_NEED_TUNING	(1u << 30)	/* tisp_tattr */
+#define TISP_NEED_AE		(1u << TISP_BLOCK_AE)
+#define TISP_NEED_AF		(1u << TISP_BLOCK_AF)
 extern struct tisp_ae_ctrls tisp_ae_main_ctrls;
 extern struct tisp_ae_ctrls tisp_ae_sec_ctrls;
 
@@ -444,6 +453,10 @@ static inline u32 tisp_top_bits(u32 bits, const u8 *value)
 int tisp_main_init(struct tisp_sensor_info *sensor, char *path);
 int tisp_sec_init(struct tisp_sensor_info *sensor, char *path);
 int tisp_deinit(int dev);
+void tisp_life_lock(void);
+void tisp_life_unlock(void);
+bool tisp_has(int dev, u32 need);
+int tisp_hold(int dev, u32 need);
 int tisp_stream_on(const struct tisp_sensor_info *sensor);
 void tisp_ipc_triger(void);
 void tisp_wdr_release(void);

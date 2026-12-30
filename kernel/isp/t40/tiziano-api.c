@@ -22,6 +22,11 @@
 #include "tiziano-modules.h"
 
 struct tisp_tuning_attr *tisp_tattr;
+/*
+ * Its memory. The original frees it when the tuning device is closed, while the
+ * firmware's thread or an interrupt may read it, see tisp_get_tuning().
+ */
+static struct tisp_tuning_attr *tattr_mem;
 int cust_mode;
 int day_night[2];
 
@@ -51,12 +56,15 @@ int tisp_enable_tuning(void)
 			.belta_alt = 58,
 		},
 	};
-	struct tisp_tuning_attr *t = tisp_tattr;
+	struct tisp_tuning_attr *t;
 	int dev, i;
 
-	if (!t)		/* the last one was lost */
-		t = private_vmalloc(sizeof(*t));
+	tisp_life_lock();
+	if (!tattr_mem)		/* the last one was lost */
+		tattr_mem = private_vmalloc(sizeof(*t));
+	t = tattr_mem;
 	if (!t) {
+		tisp_life_unlock();
 		ISP_ERROR("[ %s:%d ] Failed to allocate TISP TUNING DATA!!!\n", __func__, __LINE__);
 		return -1;
 	}
@@ -81,16 +89,23 @@ int tisp_enable_tuning(void)
 	for (dev = 0; dev < 2; dev++)
 		if (tsbin[dev])
 			t->bin[dev] = *tsbin[dev];
+	tisp_life_unlock();
 
 	return 0;
 }
 
 void tisp_disable_tuning(void)
 {
-	if (tisp_tattr) {
-		private_vfree(tisp_tattr);
-		tisp_tattr = NULL;
-	}
+	tisp_life_lock();
+	tisp_tattr = NULL;
+	tisp_life_unlock();
+}
+
+/* when the driver goes, and nobody is left that could read it */
+void tisp_free_tuning(void)
+{
+	private_vfree(tattr_mem);
+	tattr_mem = NULL;
 }
 
 struct tisp_tuning_attr *tisp_get_tuning(void)
@@ -203,10 +218,14 @@ int tisp_day_or_night_g_ctrl(int dev)
 	return tisp_par_info.sensor[dev].day_night;
 }
 
-void tisp_s_module_control(int dev, u32 bypass)
+int tisp_s_module_control(int dev, u32 bypass)
 {
 	u32 old = system_reg_read(ISP_TOP_BYPASS(dev));
 	u32 changed = bypass ^ old;
+
+	/* was not checked, see below */
+	if (!tisp_has(dev, changed & (TOP_BYPASS_LCE | TOP_BYPASS_ADR) ? TOP_BYPASS_LCE : TISP_NEED_FW))
+		return -EPERM;
 
 	bypass = (bypass & TOP_BYPASS_MASK) | (old & ~TOP_BYPASS_MASK);
 	if (changed & TOP_BYPASS_MDNS)
@@ -216,11 +235,12 @@ void tisp_s_module_control(int dev, u32 bypass)
 	if (!tisp_blocks_ready(dev, bypass)) {
 		ISP_ERROR("[%s:%d] The open module is partially uninitialized!!!\n",
 			  __func__, __LINE__);
-		return;
+		return 0;
 	}
 	system_reg_write(ISP_TOP_BYPASS(dev), bypass);
 	if (changed & TOP_BYPASS_MDNS)
 		tisp_mdns_reg_trig(dev);
+	return 0;
 }
 
 void tisp_g_module_control(int dev, u32 *bypass)
@@ -276,7 +296,7 @@ int tisp_set_fps(int dev, int fps)
 	sensor->total_height = limits.vts;
 	sensor->min_integration_time_short = limits.min_integration_time_short;
 	sensor->max_integration_time_short = limits.max_integration_time_short;
-	if (tisp_tattr->antiflick[dev].hz)
+	if (tisp_tattr->antiflick[dev].hz && tisp_has(dev, TISP_NEED_AE))
 		tisp_ae_long_deflicker_tune(dev, tisp_tattr->antiflick[dev].hz, ret,
 					    limits.vts, limits.hts);
 
@@ -303,7 +323,8 @@ int tisp_s_wdr_en(int dev, int enable)
 		bypass &= ~TOP_BYPASS_WDR;
 	bypass |= ~TOP_BYPASS_MASK;
 	ctl2 = tisp_top_bits(0x7fffffff, wdr ? top->ctl_wdr : top->ctl);
-	if (!tisp_blocks_ready(dev, bypass)) {
+	/* the AE has no bit in "bypass": was not checked */
+	if (!tisp_blocks_ready(dev, bypass) || !tisp_has(dev, TISP_NEED_AE)) {
 		ISP_ERROR("[%s:%d] The open module is partially uninitialized!!!\n",
 			  __func__, __LINE__);
 		return -1;
@@ -527,6 +548,12 @@ int tisp_g_Gamma(int dev, struct tisp_gamma_attr *attr)
 	return 0;
 }
 
+static bool tisp_ratio_changes(const struct tisp_ratio *old, const struct tisp_ratio *new)
+{
+	return old->enable != new->enable ||
+	       (new->enable && (new->enable != 1 || old->ratio != new->ratio));
+}
+
 int tisp_s_module_ratio_attr(int dev, const struct tisp_module_ratio *attr)
 {
 	static void (*const set[TISP_RATIO_USED])(int dev) = {
@@ -536,13 +563,23 @@ int tisp_s_module_ratio_attr(int dev, const struct tisp_module_ratio *attr)
 		[TISP_RATIO_DPC] = tisp_s_dpc_ratio,
 		[TISP_RATIO_DEFOG] = tisp_s_defog_ratio,
 	};
+	static const u32 need[TISP_RATIO_USED] = {
+		[TISP_RATIO_SDNS] = TOP_BYPASS_SDNS,
+		[TISP_RATIO_MDNS] = TOP_BYPASS_MDNS,
+		[TISP_RATIO_DRC] = TOP_BYPASS_ADR,
+		[TISP_RATIO_DPC] = TOP_BYPASS_DPC,
+		[TISP_RATIO_DEFOG] = TOP_BYPASS_DEFOG,
+	};
 	struct tisp_ratio *old = tisp_tattr->ratio[dev].ratio;
 	const struct tisp_ratio *new = attr->ratio;
 	int i;
 
+	/* the tuning file may lack a block; was not checked */
+	for (i = 0; i < TISP_RATIO_USED; i++)
+		if (tisp_ratio_changes(&old[i], &new[i]) && !tisp_has(dev, need[i]))
+			return -EPERM;
 	for (i = 0; i < TISP_RATIO_USED; i++, old++, new++) {
-		if (old->enable == new->enable &&
-		    (!new->enable || (new->enable == 1 && old->ratio == new->ratio)))
+		if (!tisp_ratio_changes(old, new))
 			continue;
 		old->enable = new->enable;
 		old->ratio = new->enable ? new->ratio : 128;
@@ -602,14 +639,19 @@ int tisp_s_antiflick(int dev, const struct tisp_antiflick_attr *attr, int day_ni
 	struct tisp_tuning *set = NULL;
 	int i;
 
-	if (day_night == 0)
+	if ((unsigned int)dev >= TISP_PIPE_NUM)	/* was not checked */
+		set = NULL;
+	else if (day_night == 0)
 		set = tparams_day[dev];
 	else if (day_night == 1)
 		set = tparams_night[dev];
-	if (!set || !now->deflicker) {	/* the latter was not checked */
+	if (!set) {
 		ISP_ERROR(" [%s:%d] This running mode is not supported !\n", __func__, __LINE__);
 		return 0;
 	}
+	/* there are buffers, but after a failed start nothing else; was not checked */
+	if (!tisp_has(dev, TISP_NEED_AE | (attr->mode ? TISP_NEED_TUNING : 0)) || !now->deflicker)
+		return -EPERM;
 	par[0] = (struct tisp_ae_deflicker *)(tparamsN[dev]->ae + TISP_AE_DEFLICKER);
 	par[1] = (struct tisp_ae_deflicker *)(set->ae + TISP_AE_DEFLICKER);
 

@@ -739,9 +739,12 @@ static void awb_weigh_by_mesh(const struct awb_detect *d)
 
 			/*
 			 * Outside is only possible if the positions are not in
-			 * order. The original counted these cells, too, in
-			 * front of the array.
+			 * order. Oddity: a zone without a column counts for the
+			 * last one of the row before. In front of the first row
+			 * the original counted, too, in the history.
 			 */
+			if (!ir && ib > 1)
+				d->s->cells[min(ib, AWB_CELLS) - 2][AWB_CELLS - 1]++;
 			if (ir && ib) {
 				d->s->cells[min(ib, AWB_CELLS) - 1][min(ir, AWB_CELLS) - 1]++;
 				w = awb_mesh_value(p, p->weight, rg, bg, ir, ib);

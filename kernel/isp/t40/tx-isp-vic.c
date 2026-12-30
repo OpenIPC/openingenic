@@ -443,6 +443,11 @@ static int tx_isp_vic_start(struct tx_isp_vic_device *vsd, int vinum)
  * The raw pipe: a frame channel gets the sensor's frames as they are, without
  * the ISP core.  A buffer waits on queue_head until one of the DMA's banks is
  * free, then the bank carries it on busy_head until the DMA has filled it.
+ *
+ * pipo->lock guards the lists, stream and busy_count, and the DMA registers
+ * that go with them, against the interrupt on the other CPU.  It is taken alone:
+ * the frame channel calls the functions here without its slock, and
+ * priv_dqbuf(), which takes that one, is called without pipo->lock.
  */
 static struct vic_pipo_buffer *pop_buffer_fifo(struct list_head *head)
 {
@@ -455,12 +460,36 @@ static struct vic_pipo_buffer *pop_buffer_fifo(struct list_head *head)
 	return buf;
 }
 
+/* gives the first waiting buffer to a free bank, if there are both; with pipo->lock */
+static bool vic_pipo_fill_bank(struct tx_isp_vic_device *vsd, int vic, int vinum)
+{
+	struct tisp_mbus_framefmt *mbus = &vsd->vin[vinum].mbus;
+	struct vic_pipo *pipo = &vsd->pipo[vinum];
+	struct vic_pipo_buffer *next, *bank;
+
+	if (list_empty(&pipo->free_head) || list_empty(&pipo->queue_head))
+		return false;
+	next = pop_buffer_fifo(&pipo->queue_head);
+	bank = pop_buffer_fifo(&pipo->free_head);
+	bank->addr = next->addr;
+	/*
+	 * The original's interrupt kept the bank's UV address of the buffer
+	 * before: with more buffers than banks the DMA wrote to a wrong one,
+	 * which could be freed.
+	 */
+	bank->uv_addr = next->addr + ALIGN(mbus->height, 16) * mbus->width;
+	tx_isp_vic_writel(vsd, vic, VIC_DMA_Y_BUF(bank->bank_id), bank->addr);
+	tx_isp_vic_writel(vsd, vic, VIC_DMA_UV_BUF(bank->bank_id), bank->uv_addr);
+	tx_isp_vic_writel(vsd, vic, VIC_DMA_BUF_ADD, 1);
+	list_add_tail(&bank->entry, &pipo->busy_head);
+	pipo->busy_count++;
+	return true;
+}
+
 int ispvic_frame_channel_qbuf(void *handle, int vinum, void *buffer)
 {
 	struct tx_isp_vic_device *vsd = sd_to_vic(handle);
 	struct vic_pipo_buffer *buf = buffer;
-	struct vic_pipo_buffer *next, *bank;
-	struct tisp_mbus_framefmt *mbus;
 	struct vic_pipo *pipo;
 	unsigned long flags = 0;
 	int vic;
@@ -470,30 +499,56 @@ int ispvic_frame_channel_qbuf(void *handle, int vinum, void *buffer)
 
 	vic = tx_isp_vic_index_cal(vsd, vinum);
 	pipo = &vsd->pipo[vinum];
-	mbus = &vsd->vin[vinum].mbus;
 
 	private_spin_lock_irqsave(&pipo->lock, flags);
 	list_add_tail(&buf->entry, &pipo->queue_head);
-	if (list_empty(&pipo->free_head)) {
-		ISP_INFO("bank no free\n");
-	} else if (list_empty(&pipo->queue_head)) {
-		ISP_INFO("qbuffer null\n");
-	} else {
-		next = pop_buffer_fifo(&pipo->queue_head);
-		bank = pop_buffer_fifo(&pipo->free_head);
-		bank->addr = next->addr;
-		bank->uv_addr = next->addr + ALIGN(mbus->height, 16) * mbus->width;
-		tx_isp_vic_writel(vsd, vic, VIC_DMA_Y_BUF(bank->bank_id), bank->addr);
-		tx_isp_vic_writel(vsd, vic, VIC_DMA_UV_BUF(bank->bank_id), bank->uv_addr);
-		tx_isp_vic_writel(vsd, vic, VIC_DMA_BUF_ADD, 1);
-		list_add_tail(&bank->entry, &pipo->busy_head);
-		pipo->busy_count++;
+	if (vic_pipo_fill_bank(vsd, vic, vinum))
 		container_of(buffer, struct frame_channel_video_buffer, buf)->vb.qcnt++;
-	}
+	else
+		ISP_INFO("bank no free\n");
 	private_spin_unlock_irqrestore(&pipo->lock, flags);
 	return 0;
 }
 
+/* the DMA forgets its buffers, as at the start of a stream; with pipo->lock */
+static void vic_pipo_stop_dma(struct tx_isp_vic_device *vsd, int vinum)
+{
+	int vic;
+
+	/* not tx_isp_vic_index_cal(): the sensor may be gone */
+	for (vic = 0; vic < VICNUM; vic++) {
+		if (vsd->vinum[vic] != vinum)
+			continue;
+		tx_isp_vic_writel(vsd, vic, VIC_DMA_CTRL, 0);
+		tx_isp_vic_writel(vsd, vic, VIC_DMA_RESET, 1);
+	}
+}
+
+/* no buffers, and all banks free; the DMA begins with bank 0 after a reset; with pipo->lock */
+static void vic_pipo_empty(struct tx_isp_vic_device *vsd, int vinum)
+{
+	struct vic_pipo *pipo = &vsd->pipo[vinum];
+	int i;
+
+	INIT_LIST_HEAD(&pipo->queue_head);
+	INIT_LIST_HEAD(&pipo->busy_head);
+	INIT_LIST_HEAD(&pipo->free_head);
+	/* the original kept it in S_FMT: the next start gave the DMA banks without a buffer */
+	pipo->busy_count = 0;
+	for (i = 0; i < VIC_DMA_BANKS; i++) {
+		vsd->pipo_buf[vinum][i].bank_id = i;
+		list_add_tail(&vsd->pipo_buf[vinum][i].entry, &pipo->free_head);
+	}
+}
+
+/*
+ * The channel's buffers may be freed after this.  The original left the banks
+ * that the DMA had not filled on busy_head, and only set the count to 0: the next
+ * stream began with their old addresses.  It did not stop a running DMA, either.
+ * The free banks are in order again, as after S_FMT; the original left them as the
+ * last stream had used them.  The interrupt adds none later: it frees its banks
+ * with the lock, when it takes them from busy_head.
+ */
 int ispvic_frame_channel_clearbuf(void *handle, int vinum, void *buffer)
 {
 	struct tx_isp_vic_device *vsd = sd_to_vic(handle);
@@ -505,9 +560,16 @@ int ispvic_frame_channel_clearbuf(void *handle, int vinum, void *buffer)
 
 	pipo = &vsd->pipo[vinum];
 	private_spin_lock_irqsave(&pipo->lock, flags);
-	while (pop_buffer_fifo(&pipo->queue_head))
-		;
-	pipo->busy_count = 0;
+	/* the interrupt on the other CPU may have buffers in its hands */
+	while (vsd->giving[vinum]) {
+		private_spin_unlock_irqrestore(&pipo->lock, flags);
+		private_msleep(1);
+		private_spin_lock_irqsave(&pipo->lock, flags);
+	}
+	/* it is off already after a stream's end, unless frames were missing */
+	if (pipo->stream || !list_empty(&pipo->busy_head))
+		vic_pipo_stop_dma(vsd, vinum);
+	vic_pipo_empty(vsd, vinum);
 	pipo->stream = 0;
 	private_spin_unlock_irqrestore(&pipo->lock, flags);
 	return 0;
@@ -546,12 +608,13 @@ int ispvic_frame_channel_s_stream(void *handle, int vinum, int enable)
 	}
 
 	pipo = &vsd->pipo[vinum];
-	if (pipo->stream == enable)
-		return 0;
-
-	count = pipo->busy_count;
 	private_spin_lock_irqsave(&pipo->lock, flags);
+	if (pipo->stream == enable) {
+		private_spin_unlock_irqrestore(&pipo->lock, flags);
+		return 0;
+	}
 	if (enable) {
+		count = pipo->busy_count;
 		tx_isp_vic_writel(vsd, vic, VIC_DMA_RESET, 1);
 		tx_isp_vic_writel(vsd, vic, VIC_DMA_RESOLUTION, vic_resolution(vsd, vinum));
 		tx_isp_vic_writel(vsd, vic, VIC_DMA_Y_STRID, stride);
@@ -573,6 +636,7 @@ int tx_isp_subdev_pipo(struct tx_isp_subdev *sd, void *arg)
 	struct tx_isp_vic_device *vsd = sd_to_vic(sd);
 	struct priv_pipe *pipe = arg;
 	struct vic_pipo *pipo;
+	unsigned long flags = 0;
 	int vinum, vic, i;
 
 	if (!vsd || IS_ERR_OR_NULL(pipe))
@@ -581,11 +645,10 @@ int tx_isp_subdev_pipo(struct tx_isp_subdev *sd, void *arg)
 	vinum = pipe->sensor_index;
 	vic = tx_isp_vic_index_cal(vsd, vinum);
 	pipo = &vsd->pipo[vinum];
+	/* the lock is from probe: the interrupt may have it now */
+	private_spin_lock_irqsave(&pipo->lock, flags);
 	vsd->raw_pipe[vinum] = pipe;
-	INIT_LIST_HEAD(&pipo->queue_head);
-	INIT_LIST_HEAD(&pipo->busy_head);
-	INIT_LIST_HEAD(&pipo->free_head);
-	private_spin_lock_init(&pipo->lock);
+	vic_pipo_empty(vsd, vinum);
 
 	pipe->priv_qbuf = ispvic_frame_channel_qbuf;
 	pipe->priv_clearbuf = ispvic_frame_channel_clearbuf;
@@ -593,11 +656,10 @@ int tx_isp_subdev_pipo(struct tx_isp_subdev *sd, void *arg)
 	pipe->priv_vic = sd;
 
 	for (i = 0; i < VIC_DMA_BANKS; i++) {
-		vsd->pipo_buf[vinum][i].bank_id = i;
-		list_add_tail(&vsd->pipo_buf[vinum][i].entry, &pipo->free_head);
 		tx_isp_vic_writel(vsd, vic, VIC_DMA_Y_BUF(i), 0);
 		tx_isp_vic_writel(vsd, vic, VIC_DMA_UV_BUF(i), 0);
 	}
+	private_spin_unlock_irqrestore(&pipo->lock, flags);
 
 	/* nothing goes to the core any more */
 	if (vsd->dual.sensor_num == 1 || vsd->bypass[0] == vsd->bypass[1])
@@ -605,68 +667,72 @@ int tx_isp_subdev_pipo(struct tx_isp_subdev *sd, void *arg)
 	return 0;
 }
 
-/* hand the oldest bank's buffer back to the channel */
-static struct vic_pipo_buffer *vic_pipo_done(struct tx_isp_vic_device *vsd, int vinum)
+/*
+ * Takes the banks up to the one the DMA has done, with the lock held: they are
+ * free again, copies of them go to @done.  Returns their number; *found is false
+ * if none has the address.
+ */
+static int vic_pipo_take_done(struct vic_pipo *pipo, unsigned int addr,
+			      struct vic_pipo_buffer done[VIC_DMA_BANKS], bool *found)
 {
-	struct priv_pipe *pipe = vsd->raw_pipe[vinum];
-	struct vic_pipo *pipo = &vsd->pipo[vinum];
-	struct vic_pipo_buffer *bank = pop_buffer_fifo(&pipo->busy_head);
+	struct vic_pipo_buffer *bank;
+	unsigned int num = 0;
+	int n = 0;
 
-	if (!bank)
-		return NULL;
-	pipo->busy_count--;
-	pipe->priv_dqbuf(pipe->priv_core, vinum, bank);
-	list_add_tail(&bank->entry, &pipo->free_head);
-	return bank;
+	*found = false;
+	while (n < VIC_DMA_BANKS && (bank = pop_buffer_fifo(&pipo->busy_head))) {
+		pipo->busy_count--;
+		if (n == 0)
+			num = pipo->busy_count;
+		done[n] = *bank;
+		list_add_tail(&bank->entry, &pipo->free_head);
+		*found = done[n++].addr == addr;
+		/* more than one: interrupts were lost */
+		if (*found || n > num)
+			break;
+	}
+	return n;
 }
 
 static void vic_pipo_irq(struct tx_isp_vic_device *vsd, int vic, int vinum)
 {
+	struct priv_pipe *pipe = vsd->raw_pipe[vinum];
 	struct vic_pipo *pipo = &vsd->pipo[vinum];
-	struct vic_pipo_buffer *bank, *next;
-	unsigned int addr, i, num;
+	struct vic_pipo_buffer done[VIC_DMA_BANKS];
+	unsigned long flags = 0;
+	unsigned int addr;
+	bool found;
+	int i, n;
 
-	if (!pipo->stream)
+	private_spin_lock_irqsave(&pipo->lock, flags);
+	if (!pipo->stream) {
+		private_spin_unlock_irqrestore(&pipo->lock, flags);
 		return;
-
+	}
 	addr = tx_isp_vic_readl(vsd, vic, VIC_DMA_DONE_ADDR);
-	bank = vic_pipo_done(vsd, vinum);
-	if (!bank)
+	n = vic_pipo_take_done(pipo, addr, done, &found);
+	if (n)
+		vsd->giving[vinum]++;
+	private_spin_unlock_irqrestore(&pipo->lock, flags);
+	if (!n)
 		return;
-	if (bank->addr != addr) {
-		/* interrupts were lost: catch up to the bank that is done */
-		num = pipo->busy_count;
-		for (i = 0; i < num; i++) {
-			bank = vic_pipo_done(vsd, vinum);
-			/* the count is wrong after a clearbuf: it would go on for ever */
-			if (!bank) {
-				ISP_WARNING("[%s %d], i=%d ;num = %d;busy_buf_count %d\n",
-					    __func__, __LINE__, i, num, pipo->busy_count);
-				i = num;
-				break;
-			}
-			ISP_WARNING("[%s %d]; bank_addr:0x%x; buf_addr:0x%x\n",
-				    __func__, __LINE__, addr, bank->addr);
-			if (bank->addr == addr)
-				break;
-		}
-		if (i == num) {
-			ISP_ERROR("[%s,%d] ; vic dma addrrss error!!!\n", __func__, __LINE__);
-			return;
-		}
-	}
 
-	if (!list_empty(&pipo->free_head) && !list_empty(&pipo->queue_head)) {
-		next = pop_buffer_fifo(&pipo->queue_head);
-		bank = pop_buffer_fifo(&pipo->free_head);
-		bank->addr = next->addr;
-		list_add_tail(&bank->entry, &pipo->busy_head);
-		pipo->busy_count++;
-		tx_isp_vic_writel(vsd, vic, VIC_DMA_Y_BUF(bank->bank_id), bank->addr);
-		/* the bank's own: right as long as a buffer keeps to its bank */
-		tx_isp_vic_writel(vsd, vic, VIC_DMA_UV_BUF(bank->bank_id), bank->uv_addr);
-		tx_isp_vic_writel(vsd, vic, VIC_DMA_BUF_ADD, 1);
+	/* the channel takes its own lock, and may queue a buffer meanwhile */
+	for (i = 0; i < n; i++) {
+		pipe->priv_dqbuf(pipe->priv_core, vinum, &done[i]);
+		if (i)
+			ISP_WARNING("[%s %d]; bank_addr:0x%x; buf_addr:0x%x\n",
+				    __func__, __LINE__, addr, done[i].addr);
 	}
+	if (!found)
+		ISP_ERROR("[%s,%d] ; vic dma addrrss error!!!\n", __func__, __LINE__);
+
+	private_spin_lock_irqsave(&pipo->lock, flags);
+	/* also if the stream was stopped now: s_stream gives the DMA all busy banks */
+	if (found)
+		vic_pipo_fill_bank(vsd, vic, vinum);
+	vsd->giving[vinum]--;
+	private_spin_unlock_irqrestore(&pipo->lock, flags);
 }
 
 /* "snapraw": the frames to go and the bank the DMA writes, by channel */
@@ -753,6 +819,7 @@ static irqreturn_t isp_vic_interrupt_service_routine(struct tx_isp_subdev *sd, u
 {
 	struct tx_isp_vic_device *vsd = sd_to_vic(sd);
 	unsigned int mask, mask2, pending, pending2;
+	unsigned long flags = 0;
 	int vic, i;
 
 	if (!vsd)
@@ -763,39 +830,46 @@ static irqreturn_t isp_vic_interrupt_service_routine(struct tx_isp_subdev *sd, u
 		if (sd->irqdev.irq[vic] == irq)
 			break;
 
+	/*
+	 * That is the core's interrupt, too, which calls this for its submodule:
+	 * with the VIC's own on the other CPU, both took the same frame.  Now an
+	 * event is for the one that clears it.
+	 */
+	private_spin_lock_irqsave(&vsd->slock, flags);
 	mask = tx_isp_vic_readl(vsd, vic, VIC_INT_MASK);
 	pending = tx_isp_vic_readl(vsd, vic, VIC_INT_STA) & ~mask;
 	mask2 = tx_isp_vic_readl(vsd, vic, VIC_INT_MASK2);
 	pending2 = tx_isp_vic_readl(vsd, vic, VIC_INT_STA2) & ~mask2;
 	tx_isp_vic_writel(vsd, vic, VIC_INT_CLR, pending);
 	tx_isp_vic_writel(vsd, vic, VIC_INT_CLR2, pending2);
-
 	if (pending & VIC_INT_FRAME_DONE)
 		vsd->vic_frd_c[vic]++;
+	if (pending2 & VIC_INT2_DMA_CH0)
+		vsd->vic_mdma_c[vic]++;
+	for (i = 0; i < VIC_ERR_INT; i++)
+		if (pending & (1U << (VIC_INT_ERR_SHIFT + i)))
+			vic_err[vic][i]++;
+	if (pending2 & VIC_INT2_ARB_OVF)
+		vic_err[vic][VIC_ERR_ARB_OVF]++;
+	if (pending2 & VIC_INT2_CHID_OVF)
+		vic_err[vic][VIC_ERR_CHID_OVF]++;
+	private_spin_unlock_irqrestore(&vsd->slock, flags);
+
 	/* the core has no third pipe */
 	if ((pending & VIC_INT_FRAME_START) && vic != 2)
 		vic_frame_start(vsd, vic);
 
 	if (pending >> VIC_INT_ERR_SHIFT)
 		tx_isp_vic_writel(vsd, vic, VIC_CONTROL, VIC_START | VIC_RESET);
-	for (i = 0; i < VIC_ERR_INT; i++)
-		if (pending & (1U << (VIC_INT_ERR_SHIFT + i)))
-			vic_err[vic][i]++;
 
-	if (pending2 & VIC_INT2_DMA_CH0) {
-		vsd->vic_mdma_c[vic]++;
+	if (pending2 & VIC_INT2_DMA_CH0)
 		vic_mdma_irq(vsd, vic, 0);
-	}
 	if (pending2 & VIC_INT2_DMA_CH1)
 		vic_mdma_irq(vsd, vic, 1);
-	if (pending2 & VIC_INT2_ARB_OVF) {
-		vic_err[vic][VIC_ERR_ARB_OVF]++;
+	if (pending2 & VIC_INT2_ARB_OVF)
 		ISP_WARNING("Err [VIC_INT] : dma arb trans done ovf!!!\n");
-	}
-	if (pending2 & VIC_INT2_CHID_OVF) {
-		vic_err[vic][VIC_ERR_CHID_OVF]++;
+	if (pending2 & VIC_INT2_CHID_OVF)
 		ISP_WARNING("Err [VIC_INT] : dma chid ovf  !!!\n");
-	}
 	return IRQ_HANDLED;
 }
 
@@ -1430,6 +1504,7 @@ static int tx_isp_vic_probe(struct platform_device *pdev)
 	for (i = 0; i < VICNUM; i++) {
 		vsd->state[i] = TX_ISP_MODULE_SLAKE;
 		vsd->vinum[i] = 4;		/* no sensor */
+		private_spin_lock_init(&vsd->pipo[i].lock);
 	}
 	vsd->dual.sensor_num = 1;
 
