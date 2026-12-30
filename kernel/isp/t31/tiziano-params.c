@@ -184,6 +184,8 @@ struct tisp_msg {
 #define TISP_MSG_DATA_MAX	0x10000
 
 static struct tisp_msg *opmsg;		/* the reply */
+/* It is freed at a stop, when another program's message may be in the works. */
+static DEFINE_MUTEX(opmsg_lock);
 
 /* the reply starts as a copy of the request's header */
 static void tisp_msg_reply_header(struct tisp_msg *reply, const struct tisp_msg *msg)
@@ -239,7 +241,7 @@ static void tisp_msg_set(struct tisp_msg *msg)
 				  "tisp_param_operate_process", __LINE__);
 			value = 0;
 		}
-		tisp_day_or_night_s_ctrl(value);
+		tisp_day_or_night_set(value);
 		break;
 	case TISP_CTL_HILIGHT:
 		tisp_s_Hilightdepress(value);
@@ -332,7 +334,7 @@ static void tisp_msg_get(struct tisp_msg *msg)
 	netlink_send_msg(opmsg, sizeof(*opmsg) + len);
 }
 
-int tisp_param_operate_process(struct tisp_msg *msg, u32 msg_len)
+static int param_operate_process(struct tisp_msg *msg, u32 msg_len)
 {
 	const struct tisp_param_range *range;
 	int len = 0;
@@ -345,7 +347,7 @@ int tisp_param_operate_process(struct tisp_msg *msg, u32 msg_len)
 	case TISP_MSG_ARRAY_SET:
 		range = param_range_find(msg->id);
 		if (!range) {
-			ISP_ERROR("%s,%d: unsupport msg arraty id\n", __func__, __LINE__);
+			ISP_ERROR("%s,%d: unsupport msg arraty id\n", "tisp_param_operate_process", __LINE__);
 			return -1;
 		}
 		if (msg->type == TISP_MSG_ARRAY_GET) {
@@ -355,7 +357,7 @@ int tisp_param_operate_process(struct tisp_msg *msg, u32 msg_len)
 			/* reads the array only for its size: a short message has not all of it */
 			range->get(msg->id, opmsg->data, &len);
 			if (len > msg_len - sizeof(*msg)) {
-				ISP_ERROR("%s,%d: short array\n", __func__, __LINE__);
+				ISP_ERROR("%s,%d: short array\n", "tisp_param_operate_process", __LINE__);
 				return -1;
 			}
 			/* the reply's header stays the last one's */
@@ -372,10 +374,21 @@ int tisp_param_operate_process(struct tisp_msg *msg, u32 msg_len)
 		tisp_msg_get(msg);
 		break;
 	default:
-		ISP_ERROR("%s,%d: unsupport msg type\n", __func__, __LINE__);
+		ISP_ERROR("%s,%d: unsupport msg type\n", "tisp_param_operate_process", __LINE__);
 		return -1;
 	}
 	return 0;
+}
+
+int tisp_param_operate_process(struct tisp_msg *msg, u32 msg_len)
+{
+	int ret = -1;
+
+	private_mutex_lock(&opmsg_lock);
+	if (opmsg)
+		ret = param_operate_process(msg, msg_len);
+	private_mutex_unlock(&opmsg_lock);
+	return ret;
 }
 
 /* --------------- a module's parameters, one after the other ------------- */
@@ -587,8 +600,7 @@ int tisp_dn_mode_set(struct tisp_par *par)
 		ISP_ERROR("%s:%d::Cant support this mode!!!\n", __func__, __LINE__);
 		mode = 0;
 	}
-	tisp_day_or_night_s_ctrl(mode);
-	return 0;
+	return tisp_day_or_night_set(mode);
 }
 
 /* by struct tisp_par's id */
@@ -637,7 +649,7 @@ static void tisp_get_par(struct tisp_par *par)
 	}
 }
 
-static void tisp_set_par(struct tisp_par *par)
+static long tisp_set_par(struct tisp_par *par)
 {
 	switch (par->id) {
 	case TISP_PAR_LSC:
@@ -647,8 +659,7 @@ static void tisp_set_par(struct tisp_par *par)
 		tisp_reg_map_set(par);
 		break;
 	case TISP_PAR_DAY_NIGHT:
-		tisp_dn_mode_set(par);
-		break;
+		return tisp_dn_mode_set(par);
 	default:
 		if (par->id < ARRAY_SIZE(par_funcs) && par_funcs[par->id].set)
 			par_funcs[par->id].set(par->data);
@@ -657,6 +668,7 @@ static void tisp_set_par(struct tisp_par *par)
 				  "tisp_set_par_process", __LINE__, par->id);
 		break;
 	}
+	return 0;
 }
 
 static void tisp_put_version(struct tisp_par *par, const char *version)
@@ -689,8 +701,7 @@ static long tisp_code_tuning_ioctl(struct file *filp, unsigned int cmd, unsigned
 	case TISP_IOC_SET_PAR:
 		if (copy_from_user(par, argp, sizeof(*par)))
 			goto err_get;
-		tisp_set_par(par);
-		return 0;
+		return tisp_set_par(par);
 	case TISP_IOC_SET_AE:
 	case TISP_IOC_SET_AWB:
 		if (copy_from_user(par, argp, sizeof(*par))) {
@@ -841,9 +852,11 @@ int tisp_param_operate_deinit(void)
 {
 	if (!opmsg)
 		return 0;
+	private_mutex_lock(&opmsg_lock);
 	tisp_netlink_exit();
 	private_kfree(opmsg);
 	opmsg = NULL;
+	private_mutex_unlock(&opmsg_lock);
 	tisp_code_destroy_tuning_node();
 	return 0;
 }

@@ -192,6 +192,6 @@ void tiziano_deflicker_expt_tune(u32 freq, u32 fps, u32 vts, u32 hts);
 
 void tisp_ae_deinit(void);
 void tisp_ae_algo_init(int en, struct tisp_ae_algo_init *init);
-void tisp_ae_algo_handle(const struct tisp_ae_algo_attr *attr);
+int tisp_ae_algo_handle(const struct tisp_ae_algo_attr *attr);
 
 #endif /* __TIZIANO_AE_H__ */

@@ -469,6 +469,7 @@ static int tx_isp_vin_slake_subdev(struct tx_isp_subdev *sd)
 		vi->refcnt--;
 
 	if(!vi->refcnt){
+		private_mutex_lock(&tx_isp_sensor_lock);
 		if (vi->state == TX_ISP_MODULE_RUNNING){
 			vin_s_stream(sd, 0);
 		}
@@ -482,6 +483,7 @@ static int tx_isp_vin_slake_subdev(struct tx_isp_subdev *sd)
 		if(!list_empty(&vi->sensors)){
 			subdev_sensor_ops_release_all_sensor(sd);
 		}
+		private_mutex_unlock(&tx_isp_sensor_lock);
 		private_mutex_lock(&vi->mlock);
 		if(vi->state == TX_ISP_MODULE_ACTIVATE)
 			vi->state = TX_ISP_MODULE_SLAKE;
@@ -610,6 +612,14 @@ static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer,
 			kfree(buf);
 		return -EFAULT;
 	}
+	private_mutex_lock(&tx_isp_sensor_lock);
+	sensor = vi->active;
+	if(IS_ERR_OR_NULL(sensor)){	/* released meanwhile */
+		private_mutex_unlock(&tx_isp_sensor_lock);
+		if(count > VIDEOIN_CMD_BUF_SIZE)
+			kfree(buf);
+		return len;
+	}
 	//printk("##### %s\n", buf);
 	if (!strncmp(buf, "r sen_reg", sizeof("r sen_reg")-1)) {
 		unsigned reg = 0;
@@ -652,6 +662,7 @@ static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer,
 	} else {
 		sprintf(video_input_cmd_buf, "null");
 	}
+	private_mutex_unlock(&tx_isp_sensor_lock);
 	if(count > VIDEOIN_CMD_BUF_SIZE)
 		kfree(buf);
 	return count;

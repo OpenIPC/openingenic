@@ -157,6 +157,8 @@ static struct tisp_ae_statis *ae_statis_mine = NULL;
 /* the three pointers above, between the ioctls */
 static DEFINE_MUTEX(algo_mlock);
 
+DEFINE_MUTEX(tx_isp_sensor_lock);
+
 static int wdr_switch = 0;
 
 static struct tx_isp_device* globe_ispdev = NULL;
@@ -1017,8 +1019,9 @@ static int tx_isp_get_ae_algo_handle(struct tx_isp_module *module, unsigned long
 		return -EPERM;
 	private_wait_for_completion_interruptible(&ae_algo_comp);
 
+	private_mutex_lock(&tx_isp_sensor_lock);
 	private_mutex_lock(&algo_mlock);
-	if(!ae_info_mine){	/* closed meanwhile */
+	if(!ae_info_mine || !core->vin.attr){	/* closed meanwhile */
 		ret = -EPERM;
 		goto exit;
 	}
@@ -1060,19 +1063,25 @@ static int tx_isp_get_ae_algo_handle(struct tx_isp_module *module, unsigned long
 	}
 exit:
 	private_mutex_unlock(&algo_mlock);
+	private_mutex_unlock(&tx_isp_sensor_lock);
 	return ret;
 }
 
 static int tx_isp_set_ae_algo_handle(struct tx_isp_module *module, unsigned long arg)
 {
+	struct tx_isp_core_device *core = tx_isp_get_core_device(module);
 	struct tisp_ae_algo_result result;
 
 	if (private_copy_from_user(&result, (void __user *)arg, sizeof(result))) {
 		ISP_ERROR("[ %s:%d ] copy from user error\n", __func__, __LINE__);
 		return -EFAULT;
 	}
-	if(result.change == 1)
-		tisp_ae_algo_handle((struct tisp_ae_algo_attr *)&result);
+	if(result.change == 1){
+		/* it asks the sensor's functions */
+		if(!core || !core->vin.attr ||
+		   tisp_ae_algo_handle((struct tisp_ae_algo_attr *)&result))
+			return -EPERM;
+	}
 	return 0;
 }
 
@@ -1310,11 +1319,36 @@ static int tx_isp_get_frame_drop(struct tx_isp_module *module, unsigned long arg
 	return ret;
 }
 
+/* the commands that use the active sensor; two more lock it after their wait */
+static bool tx_isp_ioctl_needs_sensor(unsigned int cmd)
+{
+	switch(cmd){
+		case VIDIOC_S_INPUT:
+		case VIDIOC_RELEASE_SENSOR:
+		case VIDIOC_STREAMON:
+		case VIDIOC_STREAMOFF:
+		case VIDIOC_DBG_S_REGISTER:
+		case VIDIOC_DBG_G_REGISTER:
+		case VIDIOC_SET_WDR_BUF_INFO:
+		case VIDIOC_GET_WDR_BUF_INFO:
+		case VIDIOC_ISP_WDR_ENABLE:
+		case VIDIOC_ISP_WDR_DISABLE:
+		case TISP_VIDIOC_SET_AE_ALGO_HANDLE:
+		case TISP_VIDIOC_SET_AE_ALGO_OPEN:
+			return true;
+	}
+	return false;
+}
+
 static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	struct miscdevice *dev = filp->private_data;
 	struct tx_isp_module *module = miscdev_to_module(dev);
+	bool lock = tx_isp_ioctl_needs_sensor(cmd);
 	int ret = 0;
+
+	if(lock)
+		private_mutex_lock(&tx_isp_sensor_lock);
 	switch(cmd){
 		case VIDIOC_ENUMINPUT:
 			ret = tx_isp_sensor_enum_input(module, arg);
@@ -1418,6 +1452,8 @@ static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned 
 		default:
 			break;
 	}
+	if(lock)
+		private_mutex_unlock(&tx_isp_sensor_lock);
 	return ret;
 }
 

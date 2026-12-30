@@ -617,7 +617,14 @@ static void awb_weigh_by_mesh(const struct awb_ct_param *p, const u32 *rgbg)
 			u32 rg = rgbg[0], bg = rgbg[n], w = 0;
 			int ir = awb_find_cell(q, rg, p->rg_pos), ib = awb_find_cell(q, bg, p->bg_pos);
 
-			/* outside is only possible if the positions are not in order */
+			/*
+			 * Outside is only possible if the positions are not in
+			 * order.  Falling R/G positions count in the last cell
+			 * of the row before.  The first row has none before it:
+			 * the original counted in front of the array there.
+			 */
+			if (!ir && min(ib, AWB_CELLS) > 1)
+				Cluster_rgbg_index_num[min(ib, AWB_CELLS) - 2][AWB_CELLS - 1]++;
 			if (ir && ib) {
 				Cluster_rgbg_index_num[min(ib, AWB_CELLS) - 1][min(ir, AWB_CELLS) - 1]++;
 				w = awb_mesh_value(p, p->weight, rg, bg, ir, ib);
@@ -955,8 +962,10 @@ int Tiziano_Awb_Ct_Detect(u32 *rgbg, const u32 *pix_cnt, const struct awb_ct_par
 
 	rg = awb_clamp_colour(q, rg, p->rg_pos);
 	bg = awb_clamp_colour(q, bg, p->bg_pos);
-	mired = awb_mesh_value(p, p->ct_mesh, rg, bg, awb_find_cell(q, rg, p->rg_pos),
-			       awb_find_cell(q, bg, p->bg_pos));
+	/* a colour at the start of falling positions is in no cell: the last node then */
+	mired = awb_mesh_value(p, p->ct_mesh, rg, bg,
+			       awb_find_cell(q, rg, p->rg_pos) ?: AWB_MAX_NODES,
+			       awb_find_cell(q, bg, p->bg_pos) ?: AWB_MAX_NODES);
 	*p->ct = mired ? (half + fix_point_div_32(q, 1000000 << q, mired)) >> q : AWB_CT_DEFAULT;
 	white[0] = (rg + half) >> q;
 	white[1] = (bg + half) >> q;
@@ -1125,17 +1134,20 @@ int JZ_Isp_Awb(void)
 	struct awb_fpga_param *f = &IspAwbFpgaParam;
 	struct tisp_event event = { .id = TISP_EVENT_CT };
 	u32 ev = _ev;
+	/* the tuning tool may change them meanwhile */
+	u32 indoor = ACCESS_ONCE(_awb_mode[MODE_EV_INDOOR]) << 10;
+	u32 outdoor = ACCESS_ONCE(_awb_mode[MODE_EV_OUTDOOR]) << 10;
 	int dark;
 
 	_awb_ct_last = _awb_ct;
-	if (ev >= _awb_mode[MODE_EV_INDOOR] << 10 && ev >= _awb_mode[MODE_EV_OUTDOOR] << 10) {
+	if (ev >= indoor && ev >= outdoor) {
 		c->light_num = _light_src_num;
 		c->ct_th = _awb_ct_th_in;
 		c->ct_para = _awb_ct_para_in;
 		c->weight = _rgbg_weight;
 	} else {
 		c->light_num = 0;
-		c->ct_th = ev < _awb_mode[MODE_EV_OUTDOOR] << 10 ? _awb_ct_th_ot_luxhigh : _awb_ct_th_ot_luxlow;
+		c->ct_th = ev < outdoor ? _awb_ct_th_ot_luxhigh : _awb_ct_th_ot_luxlow;
 		c->ct_para = _awb_ct_para_ot;
 		c->weight = _rgbg_weight_ot;
 	}
@@ -1362,8 +1374,10 @@ void tiziano_s_awb_start(u32 rgain, u32 bgain)
 	mf[MF_TARGET + 1] = bgain;
 	mf[MF_NOW] = rgain;
 	mf[MF_NOW + 1] = bgain;
+	private_mutex_lock(&tisp_mem_lock);
 	if (tparams_day)	/* NULL before the parameters are loaded */
 		memcpy(&tparams_day->awb_mf_para[MF_TARGET], &mf[MF_TARGET], 4 * sizeof(u32));
+	private_mutex_unlock(&tisp_mem_lock);
 	Tiziano_awb_set_gain(mf, _AwbPointPos[0], _wb_static);
 }
 

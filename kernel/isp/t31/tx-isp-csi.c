@@ -94,11 +94,11 @@ static int csi_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, void
 
 	switch(cmd){
 	case TX_ISP_EVENT_SENSOR_PREPARE_CHANGE:
-		if(csd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI)
+		if(csd->vin.attr && csd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI)
 			csi_phy_stop(csd);
 		break;
 	case TX_ISP_EVENT_SENSOR_FINISH_CHANGE:
-		if(csd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI)
+		if(csd->vin.attr && csd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI)
 			csi_phy_start(csd);
 		break;
 	case TX_ISP_EVENT_SENSOR_WDR:
@@ -158,6 +158,10 @@ static int csi_core_ops_init(struct tx_isp_subdev *sd, int on)
 		return 0;
 
 	if(on){
+		if(!csd->vin.attr){
+			ISP_WARNING("Don't have active sensor!\n");
+			return -EPERM;
+		}
 		if(csd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI){
 			csi_core_write(csd, N_LANES, csd->vin.attr->mipi.lans - 1);
 			csi_core_write_part(csd, PHY_SHUTDOWNZ, 0, 0, 1);
@@ -227,7 +231,7 @@ static int csi_video_s_stream(struct tx_isp_subdev *sd, int enable)
 	}
 
 	/*printk("## %s %d attr=%p ##\n", __func__,__LINE__, csd->vin.attr);*/
-	if(csd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI){
+	if(csd->vin.attr && csd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI){
 		if (enable) {
 			ret = csi_phy_start(csd);//sd--lanes ???????
 			/*printk("csi------------start\n");*/

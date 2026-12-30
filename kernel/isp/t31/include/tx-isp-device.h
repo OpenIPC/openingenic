@@ -292,4 +292,12 @@ static inline void *tx_isp_get_subdev_hostdata(struct tx_isp_subdev *sd)
 {
 	return sd->host_priv;
 }
+
+/*
+ * Held by each entry that uses the active sensor (its attributes and functions)
+ * or changes which one it is: a sensor may be released by another program, and
+ * its driver then frees it.  Not taken in the interrupts, which are off by then.
+ */
+extern struct mutex tx_isp_sensor_lock;
+
 #endif/*__TX_ISP_DEVICE_H__*/

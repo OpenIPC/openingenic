@@ -71,8 +71,11 @@ static void tisp_params_refresh(const char *func)
 	tiziano_ydns_dn_params_refresh();
 }
 
+/* for the interrupt, at a frame end */
 int tisp_day_or_night_s_ctrl(int mode)
 {
+	if (!tparams_day || !tparams_night)
+		return -1;
 	if (mode == 0) {
 		memcpy(&tparams.cur, tparams_day, sizeof(tparams.cur));
 		day_night = 0;
@@ -91,6 +94,17 @@ int tisp_day_or_night_s_ctrl(int mode)
 	return 0;
 }
 
+/* for programs */
+int tisp_day_or_night_set(int mode)
+{
+	int ret;
+
+	private_mutex_lock(&tisp_mem_lock);
+	ret = tisp_day_or_night_s_ctrl(mode);
+	private_mutex_unlock(&tisp_mem_lock);
+	return ret;
+}
+
 int tisp_day_or_night_g_ctrl(void)
 {
 	switch (day_night & ~2) {
@@ -105,8 +119,11 @@ int tisp_day_or_night_g_ctrl(void)
 
 int tisp_cust_mode_s_ctrl(int enable)
 {
-	if (!tparams_cust)
+	private_mutex_lock(&tisp_mem_lock);
+	if (!tparams_cust) {
+		private_mutex_unlock(&tisp_mem_lock);
 		return -1;
+	}
 
 	if (enable == 1) {
 		memcpy(&tparams.cur, tparams_cust, sizeof(tparams.cur));
@@ -122,6 +139,7 @@ int tisp_cust_mode_s_ctrl(int enable)
 		cust_mode = 0;
 	}
 	tisp_params_refresh(__func__);
+	private_mutex_unlock(&tisp_mem_lock);
 	return 0;
 }
 
@@ -130,14 +148,24 @@ int tisp_cust_mode_g_ctrl(void)
 	return tparams_cust ? cust_mode : -1;
 }
 
-/* One array of the set in use and of both sets that day and night take. */
-static void tparams_set_all(void *cur, const void *data, int size)
+/*
+ * One array of the set in use and of both sets that day and night take.  They
+ * are missing while the ISP is stopped: an error then, and nothing is set.
+ */
+static int tparams_set_all(void *cur, const void *data, int size)
 {
 	u32 offset = (u8 *)cur - (u8 *)&tparams.cur;
+	int ret = -1;
 
-	memcpy(cur, data, size);
-	memcpy((u8 *)tparams_day + offset, data, size);
-	memcpy((u8 *)tparams_night + offset, data, size);
+	private_mutex_lock(&tisp_mem_lock);
+	if (tparams_day && tparams_night) {
+		memcpy(cur, data, size);
+		memcpy((u8 *)tparams_day + offset, data, size);
+		memcpy((u8 *)tparams_night + offset, data, size);
+		ret = 0;
+	}
+	private_mutex_unlock(&tisp_mem_lock);
+	return ret;
 }
 
 /* ------------------------------- the picture ---------------------------- */
@@ -184,8 +212,11 @@ int tisp_lsc_hvflip(int width, int height, int flip, int mirror)
 /* fps: numerator << 16 | denominator */
 int tisp_set_fps(int fps)
 {
-	int ret = sensor_ctrl.set_fps((fps >> 16) / (fps & 0xffff) & 0xff, &sensor_ctrl);
+	int ret = -1;
 
+	/* the first tisp_init() fills it in */
+	if (sensor_ctrl.set_fps)
+		ret = sensor_ctrl.set_fps((fps >> 16) / (fps & 0xffff) & 0xff, &sensor_ctrl);
 	if (ret < 0) {
 		ISP_ERROR("fps get wrong!\n");
 		return -1;
@@ -289,7 +320,8 @@ int tisp_s_Gamma(const u16 *lut)
 {
 	int size = sizeof(tparams.cur.gamma_rgb_lut_saddr);
 
-	tparams_set_all(tparams.cur.gamma_rgb_lut_saddr, lut, size);
+	if (tparams_set_all(tparams.cur.gamma_rgb_lut_saddr, lut, size))
+		return -1;
 	tisp_gamma_param_array_set(TISP_ID_gamma_rgb_lut_saddr, (void *)lut, &size);
 	return 0;
 }
@@ -565,11 +597,17 @@ int tisp_s_wdr_init_en(int enable)
 	u32 mode = enable == 1 ? WDR_OUTPUT_FUSED : WDR_OUTPUT_SHORT;
 	int size = 0;
 
+	private_mutex_lock(&tisp_mem_lock);
+	if (!tparams_day || !tparams_night) {
+		private_mutex_unlock(&tisp_mem_lock);
+		return -1;
+	}
 	tisp_wdr_param_array_get(TISP_ID_wdr_tool_control_array, control, &size);
 	control[0] = mode;
 	tisp_wdr_param_array_set(TISP_ID_wdr_tool_control_array, control, &size);
 	tparams_day->wdr_tool_control_array[0] = mode;
 	tparams_night->wdr_tool_control_array[0] = mode;
+	private_mutex_unlock(&tisp_mem_lock);
 
 	tisp_ae_wdr_en(enable);
 	tisp_dpc_wdr_en(enable);
@@ -679,9 +717,11 @@ int tisp_s_antiflick(int hz)
 	flicker[2] = sensor_info.total_height;
 	flicker[3] = sensor_info.total_width;
 
-	tparams_set_all(cur->ae_deflicker_para, para, sizeof(para));
+	if (tparams_set_all(cur->ae_deflicker_para, para, sizeof(para)))
+		return -1;
 	tisp_ae_param_array_set(TISP_ID_ae_deflicker_para, para, &para_size);
-	tparams_set_all(cur->ae_flicker_t, flicker, sizeof(flicker));
+	if (tparams_set_all(cur->ae_flicker_t, flicker, sizeof(flicker)))
+		return -1;
 	tisp_ae_param_array_set(TISP_ID_ae_flicker_t, flicker, &flicker_size);
 	tisp_ae_trig();
 	ISP_INFO("%s:%d::deflicker_lt is %d,%d,%d,%d\n", __func__, __LINE__,
@@ -767,8 +807,9 @@ int tisp_s_aeroi_weight(const u32 *weight)
 
 	for (i = 0; i < TISP_ZONE_NUM; i++)
 		roui[i] = ZONE_WEIGHT_MAX - weight[i];
-	tparams_set_all(tparams.cur.ae_scene_roi_weight, weight, sizeof(roui));
-	tparams_set_all(tparams.cur.ae_scene_roui_weight, roui, sizeof(roui));
+	if (tparams_set_all(tparams.cur.ae_scene_roi_weight, weight, sizeof(roui)) ||
+	    tparams_set_all(tparams.cur.ae_scene_roui_weight, roui, sizeof(roui)))
+		return -1;
 	tisp_ae_param_array_set(TISP_ID_ae_scene_roi_weight, (void *)weight, &size);
 	tisp_ae_param_array_set(TISP_ID_ae_scene_roui_weight, roui, &size);
 	tisp_ae_trig();
@@ -791,7 +832,8 @@ int tisp_s_aezone_weight(const u32 *weight)
 {
 	int size = TISP_ZONE_NUM * sizeof(*weight);
 
-	tparams_set_all(tparams.cur.ae_zone_weight, weight, size);
+	if (tparams_set_all(tparams.cur.ae_zone_weight, weight, size))
+		return -1;
 	tisp_ae_param_array_set(TISP_ID_ae_zone_weight, (void *)weight, &size);
 	tisp_ae_trig();
 	return 0;
@@ -886,7 +928,8 @@ int tisp_g_ae_min(u32 *min)
 {
 	u32 value[2];
 
-	tisp_ae_g_min(value);
+	if (tisp_ae_g_min(value))
+		return -1;
 	min[0] = value[0];
 	min[1] = value[1];
 	return 0;
@@ -1065,7 +1108,8 @@ int tisp_s_af_weight(const u32 *weight)
 {
 	int size = TISP_ZONE_NUM * sizeof(*weight);
 
-	tparams_set_all(tparams.cur.af_weight, weight, size);
+	if (tparams_set_all(tparams.cur.af_weight, weight, size))
+		return -1;
 	tisp_af_param_array_set(TISP_ID_af_weight, (void *)weight, &size);
 	return 0;
 }
@@ -1376,6 +1420,7 @@ int tisp_mscaler_mask_setreg(struct tisp_mask_attr attr)
 
 int tisp_s_mscaler_mask_attr(struct tisp_mask_attr attr)
 {
+	private_mutex_lock(&tisp_mem_lock);
 	if (!mask_attr_global)
 		mask_attr_global = private_kmalloc(sizeof(*mask_attr_global), GFP_KERNEL);
 	if (!mask_attr_global_bak)
@@ -1383,6 +1428,7 @@ int tisp_s_mscaler_mask_attr(struct tisp_mask_attr attr)
 	/* they may be missing */
 	if (!mask_attr_global || !mask_attr_global_bak) {
 		tisp_deinit_free();
+		private_mutex_unlock(&tisp_mem_lock);
 		return -ENOMEM;
 	}
 	*mask_attr_global = attr;
@@ -1390,27 +1436,33 @@ int tisp_s_mscaler_mask_attr(struct tisp_mask_attr attr)
 	if (hvflip_last)
 		tisp_mscaler_mask_change(hvflip_last);
 	tisp_mscaler_mask_setreg(*mask_attr_global);
+	private_mutex_unlock(&tisp_mem_lock);
 	return 0;
 }
 
 int tisp_g_mscaler_mask_attr(struct tisp_mask_attr *attr)
 {
+	private_mutex_lock(&tisp_mem_lock);
 	if (mask_attr_global_bak)
 		*attr = *mask_attr_global_bak;
 	else
 		memset(attr, 0, sizeof(*attr));
+	private_mutex_unlock(&tisp_mem_lock);
 	return 0;
 }
 
 void tisp_s_mscaler_hvflip_mask(u8 mode)
 {
+	private_mutex_lock(&tisp_mem_lock);
 	if (mask_attr_global) {
 		tisp_mscaler_mask_change(mode ^ hvflip_last);
 		tisp_mscaler_mask_setreg(*mask_attr_global);
 	}
+	private_mutex_unlock(&tisp_mem_lock);
 	hvflip_last = mode;
 }
 
+/* with tisp_mem_lock held */
 void tisp_deinit_free(void)
 {
 	private_kfree(mask_attr_global);

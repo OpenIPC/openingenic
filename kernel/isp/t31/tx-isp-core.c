@@ -194,6 +194,8 @@ void ispcore_irq_fs_work(struct work_struct *work)
 	struct tx_isp_core_device *core = tx_isp_get_subdevdata(ispcore_sd);
 	int i;
 
+	if (!core->vin.attr)	/* the sensor was released */
+		return;
 	for (i = 0; i < ARRAY_SIZE(core->i2c_msgs); i++)
 		if (core->i2c_msgs[i].flag && i != TX_ISP_I2C_SET_VFLIP &&
 		    core->vin.attr->expo_fs == 1)
@@ -516,8 +518,8 @@ static int ispcore_frame_channel_get_fmt(struct tx_isp_subdev_pad *pad, struct f
 	return 0;
 }
 
-/* give the submodules the raw pipe, or take it away; "false" if one failed */
-static bool ispcore_set_raw_pipe(struct tx_isp_subdev *sd, struct vic_raw_pipe *pipe)
+/* give the submodules the raw pipe, or take it away; the error if one failed */
+static int ispcore_set_raw_pipe(struct tx_isp_subdev *sd, struct vic_raw_pipe *pipe)
 {
 	int i, ret;
 
@@ -527,9 +529,9 @@ static bool ispcore_set_raw_pipe(struct tx_isp_subdev *sd, struct vic_raw_pipe *
 		ret = tx_isp_subdev_call(module_to_subdev(sd->module.submods[i]), core, ioctl,
 					 TX_ISP_EVENT_FRAME_CHAN_CREATE_PRIVATE_PIPO, pipe);
 		if (ret && ret != -ENOIOCTLCMD)
-			return false;
+			return ret;
 	}
-	return true;
+	return 0;
 }
 
 /* the VIC has filled a buffer */
@@ -567,6 +569,7 @@ static int ispcore_frame_channel_s_fmt(struct isp_core_output_channel *chan, str
 
 static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct frame_image_format *fmt)
 {
+	struct vic_raw_pipe pipe = { .dqbuf = ispcore_frame_channel_dqbuf, .priv = pad };
 	struct isp_core_output_channel *chan;
 	struct tx_isp_core_device *core;
 	struct tisp_channel_attr attr;
@@ -578,10 +581,14 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 		return -EINVAL;
 
 	if (core->bypass == 1) {
-		memset(&core->raw_pipe, 0, sizeof(core->raw_pipe));
-		core->raw_pipe.priv = pad;
-		core->raw_pipe.dqbuf = ispcore_frame_channel_dqbuf;
-		ispcore_set_raw_pipe(pad->sd, &core->raw_pipe);
+		/*
+		 * The VIC refuses while a pipe is streaming, then that one
+		 * stays as it is.  The original cleared it first, and the VIC's
+		 * interrupt could call dqbuf when it was NULL.
+		 */
+		if (ispcore_set_raw_pipe(pad->sd, &pipe) == -EBUSY)
+			return -EBUSY;
+		core->raw_pipe = pipe;
 		return 0;
 	}
 
@@ -612,6 +619,16 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 	return 0;
 }
 
+/*
+ * Does this channel use the raw pipe?  "bypass" may be switched off while it
+ * streams.  The original forgot the pipe then: the DMA went on, also into
+ * buffers that were cancelled and freed.
+ */
+static bool ispcore_is_raw(struct tx_isp_core_device *core, struct tx_isp_subdev_pad *pad)
+{
+	return core->bypass == 1 || (core->raw_stream && core->raw_pipe.priv == pad);
+}
+
 static int ispcore_frame_channel_streamon(struct tx_isp_subdev_pad *pad)
 {
 	struct tx_isp_core_device *core = tx_isp_get_subdevdata(pad->sd);
@@ -619,8 +636,10 @@ static int ispcore_frame_channel_streamon(struct tx_isp_subdev_pad *pad)
 	unsigned long flags = 0;
 
 	if (core->bypass == 1) {
-		if (core->raw_pipe.s_stream)
+		if (core->raw_pipe.s_stream) {
+			core->raw_stream = true;
 			core->raw_pipe.s_stream(core->raw_pipe.sd, 1);
+		}
 		return 0;
 	}
 	if (pad->state != TX_ISP_PADSTATE_LINKED)
@@ -640,11 +659,11 @@ static int ispcore_frame_channel_streamoff(struct tx_isp_subdev_pad *pad)
 {
 	struct tx_isp_core_device *core = tx_isp_get_subdevdata(pad->sd);
 	struct isp_core_output_channel *chan = pad->priv;
-	struct tx_isp_sensor_attribute *attr = core->vin.attr;
+	struct tx_isp_sensor_attribute *attr = core->vin.attr;	/* NULL without a sensor */
 	unsigned long flags = 0;
 	bool running;
 
-	if (core->bypass == 1) {
+	if (ispcore_is_raw(core, pad)) {
 		if (core->raw_pipe.s_stream)
 			core->raw_pipe.s_stream(core->raw_pipe.sd, 0);
 		return 0;
@@ -662,8 +681,10 @@ static int ispcore_frame_channel_streamoff(struct tx_isp_subdev_pad *pad)
 	chan->state = TX_ISP_MODULE_INIT;
 	pad->state = TX_ISP_PADSTATE_LINKED;
 	memset(&chan->fmt, 0, sizeof(chan->fmt));
-	attr->again = 0;
-	attr->integration_time = 0;
+	if (attr) {
+		attr->again = 0;
+		attr->integration_time = 0;
+	}
 	core->wdr_en = 0;
 	return 0;
 }
@@ -711,7 +732,8 @@ static int ispcore_frame_channel_freebufs(struct tx_isp_subdev_pad *pad)
 	struct isp_core_output_channel *chan = pad->priv;
 	unsigned long flags = 0;
 
-	if (core->bypass == 1) {
+	if (ispcore_is_raw(core, pad)) {
+		core->raw_stream = false;
 		if (core->raw_pipe.clearbuf)
 			core->raw_pipe.clearbuf(core->raw_pipe.sd);
 		return 0;
@@ -727,6 +749,8 @@ static int ispcore_frame_channel_freebufs(struct tx_isp_subdev_pad *pad)
 
 static int ispcore_pad_event_handle(struct tx_isp_subdev_pad *pad, unsigned int event, void *data)
 {
+	int ret;
+
 	if (pad->type == TX_ISP_PADTYPE_UNDEFINE)
 		return 0;
 
@@ -738,7 +762,11 @@ static int ispcore_pad_event_handle(struct tx_isp_subdev_pad *pad, unsigned int 
 	case TX_ISP_EVENT_FRAME_CHAN_STREAM_ON:
 		return ispcore_frame_channel_streamon(pad);
 	case TX_ISP_EVENT_FRAME_CHAN_STREAM_OFF:
-		return ispcore_frame_channel_streamoff(pad);
+		/* it writes to the sensor's attributes */
+		private_mutex_lock(&tx_isp_sensor_lock);
+		ret = ispcore_frame_channel_streamoff(pad);
+		private_mutex_unlock(&tx_isp_sensor_lock);
+		return ret;
 	case TX_ISP_EVENT_FRAME_CHAN_QUEUE_BUFFER:
 		return ispcore_frame_channel_qbuf(pad, data);
 	case TX_ISP_EVENT_FRAME_CHAN_FREE_BUFFER:
@@ -868,6 +896,7 @@ static void ispcore_stop(struct tx_isp_core_device *core)
 		private_kthread_stop(core->process_thread);
 		core->state = TX_ISP_MODULE_DEINIT;
 	}
+	cancel_work_sync(&fs_work);	/* it uses the sensor */
 	tisp_deinit();
 	memset(&core->tuning->ctrls, 0, sizeof(core->tuning->ctrls));
 	memset(core->bin_path, 0, sizeof(core->bin_path));
@@ -906,6 +935,7 @@ static int ispcore_core_ops_init(struct tx_isp_subdev *sd, int on)
 	struct tisp_sensor_info info;
 	unsigned long flags = 0;
 	int pattern;
+	int ret;
 
 	if (IS_ERR_OR_NULL(core))
 		return -EINVAL;
@@ -928,6 +958,10 @@ static int ispcore_core_ops_init(struct tx_isp_subdev *sd, int on)
 	}
 	private_spin_unlock_irqrestore(&core->slock, flags);
 
+	if (!core->vin.attr) {
+		ISP_ERROR("%s[%d] there is no sensor!\n", __func__, __LINE__);
+		return -EPERM;
+	}
 	ispcore_set_input(core);
 	pattern = mbus_to_pattern(core->vin.mbus.code);
 	if (pattern < 0) {
@@ -937,11 +971,18 @@ static int ispcore_core_ops_init(struct tx_isp_subdev *sd, int on)
 	}
 	ispcore_fill_sensor_info(core, &info);
 	info.bayer = pattern;
-	tisp_init(&info, core->bin_path);
+	ret = tisp_init(&info, core->bin_path);
+	if (ret) {
+		/* the interrupt would use what is missing; this was ignored */
+		ISP_ERROR("%s[%d] Failed to init the firmware!\n", __func__, __LINE__);
+		tisp_deinit();
+		return ret;
+	}
 
 	core->process_thread = private_kthread_run(isp_fw_process, NULL, "isp_fw_process");
 	if (IS_ERR_OR_NULL(core->process_thread)) {
 		ISP_ERROR("%s[%d] kthread_run was failed!\n", __func__, __LINE__);
+		tisp_deinit();	/* the next try would lose all of it */
 		return -EINVAL;
 	}
 	core->state = TX_ISP_MODULE_INIT;
@@ -1131,8 +1172,12 @@ static int isp_info_show(struct seq_file *m)
 
 	tisp_g_awb_start(awb_start);
 	len += private_seq_printf(m, "****************** ISP INFO **********************\n");
-	if (core->state < TX_ISP_MODULE_RUNNING)
+	/* who stops it meanwhile waits until this is done */
+	private_mutex_lock(&tx_isp_sensor_lock);
+	if (core->state < TX_ISP_MODULE_RUNNING || !core->vin.attr) {
+		private_mutex_unlock(&tx_isp_sensor_lock);
 		return len + private_seq_printf(m, "sensor doesn't work, please enable sensor\n");
+	}
 
 	nodes = private_kmalloc(ANTIFLICKER_NODES * sizeof(*nodes), GFP_KERNEL);
 	if (nodes) {
@@ -1192,6 +1237,7 @@ static int isp_info_show(struct seq_file *m)
 				  isp_overflow, isp_breakfrm);
 	len += private_seq_printf(m, "debug1 : %d,%d,%d\n", isp_ch0_pre_dequeue_time,
 				  isp_ch0_pre_dequeue_interrupt_process, isp_ch0_pre_dequeue_valid_lines);
+	private_mutex_unlock(&tx_isp_sensor_lock);
 	private_kfree(nodes);
 	return len;
 }

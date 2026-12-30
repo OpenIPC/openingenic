@@ -366,6 +366,20 @@ static struct vic_pipo_buffer *pop_buffer_fifo(struct list_head *head)
 	return buf;
 }
 
+/* all banks are idle, in their order: the DMA uses the first BUF_NUM of them */
+static void vic_pipo_free_banks(struct tx_isp_vic_device *vsd)
+{
+	int i;
+
+	INIT_LIST_HEAD(&vsd->free_head);
+	INIT_LIST_HEAD(&vsd->busy_head);
+	vsd->busy_count = 0;
+	for (i = 0; i < VIC_DMA_BANKS; i++) {
+		vsd->pipo_buf[i].bank_id = i;
+		list_add_tail(&vsd->pipo_buf[i].entry, &vsd->free_head);
+	}
+}
+
 static void vic_pipo_fill_bank(struct tx_isp_vic_device *vsd)
 {
 	struct vic_pipo_buffer *buf = pop_buffer_fifo(&vsd->queue_head);
@@ -406,6 +420,11 @@ static int ispvic_frame_channel_clearbuf(struct tx_isp_subdev *sd)
 	private_spin_lock_irqsave(&vsd->buf_lock, flags);
 	while (pop_buffer_fifo(&vsd->queue_head))
 		;
+	/*
+	 * The original left the busy banks with their buffers.  A stream
+	 * started without a new S_FMT gave these cancelled buffers to the DMA.
+	 */
+	vic_pipo_free_banks(vsd);
 	vsd->pipo_stream = 0;
 	vsd->pipo = 0;
 	private_spin_unlock_irqrestore(&vsd->buf_lock, flags);
@@ -455,7 +474,15 @@ static int tx_isp_subdev_pipo(struct tx_isp_subdev *sd, void *arg)
 
 	/* the interrupt uses all of this as soon as pipo is set */
 	private_spin_lock_irqsave(&vsd->buf_lock, flags);
-	vsd->raw_pipe = pipe;
+	/*
+	 * Not while the old pipe runs.  The original took it: the buffers were
+	 * lost and the running DMA got address 0 for all banks.
+	 */
+	if (pipe && vsd->pipo && vsd->pipo_stream) {
+		private_spin_unlock_irqrestore(&vsd->buf_lock, flags);
+		ISP_ERROR("%s[%d]: the raw pipe is streaming\n", __func__, __LINE__);
+		return -EBUSY;
+	}
 	if (!pipe) {
 		vsd->pipo = 0;
 		private_spin_unlock_irqrestore(&vsd->buf_lock, flags);
@@ -463,18 +490,14 @@ static int tx_isp_subdev_pipo(struct tx_isp_subdev *sd, void *arg)
 	}
 
 	INIT_LIST_HEAD(&vsd->queue_head);
-	INIT_LIST_HEAD(&vsd->free_head);
-	INIT_LIST_HEAD(&vsd->busy_head);
-	vsd->busy_count = 0;
+	vic_pipo_free_banks(vsd);
 	pipe->qbuf = ispvic_frame_channel_qbuf;
 	pipe->clearbuf = ispvic_frame_channel_clearbuf;
 	pipe->s_stream = ispvic_frame_channel_s_stream;
 	pipe->sd = sd;
-	for (i = 0; i < VIC_DMA_BANKS; i++) {
-		vsd->pipo_buf[i].bank_id = i;
-		list_add_tail(&vsd->pipo_buf[i].entry, &vsd->free_head);
+	vsd->raw_pipe = *pipe;
+	for (i = 0; i < VIC_DMA_BANKS; i++)
 		tx_isp_vic_writel(vsd, VIC_DMA_Y_BUF(i), 0);
-	}
 	vsd->pipo = 1;
 	private_spin_unlock_irqrestore(&vsd->buf_lock, flags);
 	return 0;
@@ -488,7 +511,7 @@ static struct vic_pipo_buffer *vic_pipo_done(struct tx_isp_vic_device *vsd)
 	if (!bank)
 		return NULL;
 	vsd->busy_count--;
-	vsd->raw_pipe->dqbuf(vsd->raw_pipe->priv, bank);
+	vsd->raw_pipe.dqbuf(vsd->raw_pipe.priv, bank);
 	list_add_tail(&bank->entry, &vsd->free_head);
 	return bank;
 }
@@ -708,7 +731,8 @@ static irqreturn_t isp_vic_interrupt_service_routine(struct tx_isp_subdev *sd, u
 		ISP_WARNING("Err [VIC_INT] : dma chid ovf  !!!\n");
 	}
 
-	if (pending & VIC_INT_RESTART)
+	/* looked at again: the raw pipe's callback ran in between */
+	if ((pending & VIC_INT_RESTART) && ACCESS_ONCE(vsd->started))
 		vic_restart(vsd);
 
 	return IRQ_HANDLED;
@@ -997,14 +1021,26 @@ static bool vic_mdma_stop(struct tx_isp_vic_device *vsd)
  */
 static int vic_snap(struct tx_isp_vic_device *vsd, unsigned int num, bool borrow)
 {
-	unsigned int width = vsd->vin.mbus.width, height = vsd->vin.mbus.height;
+	unsigned int width = 0, height = 0;
 	unsigned int size, total, top = 0, mdns0 = 0, mdns1 = 0;
-	enum tx_sensor_csi_fmt fmt;
-	bool yuv, dual, ended = true;
+	struct tx_isp_sensor_attribute *attr;
+	enum tx_sensor_csi_fmt fmt = TX_SENSOR_RAW8;
+	bool yuv, dual = false, ended = true;
 	long left;
-	int ret = 0, i;
+	int ret = -EAGAIN, i;
 
-	if (vsd->state != TX_ISP_MODULE_RUNNING || IS_ERR_OR_NULL(vsd->vin.attr)) {
+	private_mutex_lock(&tx_isp_sensor_lock);
+	attr = vsd->vin.attr;
+	if (vsd->state == TX_ISP_MODULE_RUNNING && !IS_ERR_OR_NULL(attr)) {
+		width = vsd->vin.mbus.width;
+		height = vsd->vin.mbus.height;
+		if (attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI)
+			fmt = attr->mipi.mipi_sc.sensor_csi_fmt;
+		dual = attr->data_type != TX_SENSOR_DATA_TYPE_LINEAR;
+		ret = 0;
+	}
+	private_mutex_unlock(&tx_isp_sensor_lock);
+	if (ret) {
 		ISP_WARNING("The sensor is not streaming!\n");
 		return -EAGAIN;
 	}
@@ -1027,10 +1063,8 @@ static int vic_snap(struct tx_isp_vic_device *vsd, unsigned int num, bool borrow
 		return -EINVAL;
 	}
 
-	fmt = vsd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_MIPI ?
-		vsd->vin.attr->mipi.mipi_sc.sensor_csi_fmt : TX_SENSOR_RAW8;
 	yuv = fmt == TX_SENSOR_YUV422;
-	dual = !yuv && vsd->vin.attr->data_type != TX_SENSOR_DATA_TYPE_LINEAR;
+	dual = dual && !yuv;
 	size = (yuv ? width * 3 / 2 : width * 2) * height;
 	/* the interrupt moves only the Y banks on */
 	if (num > UINT_MAX / size / 2 || (yuv && num > VIC_DMA_BANKS))

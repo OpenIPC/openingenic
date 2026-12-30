@@ -206,7 +206,7 @@ union tuning_arg {
 
 /* for isp_frame_done_wait() */
 DECLARE_WAIT_QUEUE_HEAD(frame_done_wq);
-int frame_done_cond;
+volatile int frame_done_cond;
 u64 frame_done_cnt;
 
 static struct tx_isp_core_device *tuning_to_core(struct isp_core_tuning_driver *tuning)
@@ -255,7 +255,7 @@ static int isp_expr_set(struct isp_core_tuning_driver *tuning, const struct tuni
 	struct tx_isp_core_device *core = tuning_to_core(tuning);
 	/* automatic: the time of now, until the exposure control finds another */
 	struct tisp_ae_attr attr = { .integration_time = tisp_ae_ctrls.integration_time };
-	unsigned int line_us;
+	unsigned int line_us = 0;
 
 	if (expr->manual > 1) {
 		ISP_WARNING("Err:%s,%d can not support this mode\n", __func__, __LINE__);
@@ -268,7 +268,10 @@ static int isp_expr_set(struct isp_core_tuning_driver *tuning, const struct tuni
 			attr.integration_time = expr->set.time;
 			break;
 		case 1:
-			line_us = core->vin.attr->one_line_expr_in_us;
+			private_mutex_lock(&tx_isp_sensor_lock);
+			if (core->vin.attr)
+				line_us = core->vin.attr->one_line_expr_in_us;
+			private_mutex_unlock(&tx_isp_sensor_lock);
 			if (!line_us) {
 				ISP_WARNING("err: %s,%d one_line_expr_in_us = 0\n", __func__, __LINE__);
 				return -1;
@@ -367,18 +370,21 @@ static int isp_flicker_set(struct isp_core_tuning_driver *tuning, u32 value)
 
 static int isp_fps_set(struct isp_core_tuning_driver *tuning, int fps)
 {
-	int ret;
+	int ret = 0;
 
+	private_mutex_lock(&tx_isp_sensor_lock);
 	if (fps == tuning_to_core(tuning)->vin.fps)
-		return 0;
+		goto exit;
 	ret = tx_isp_call_subdev_notify(tuning->parent, TX_ISP_EVENT_SENSOR_FPS, &fps);
 	if (ret) {
 		ISP_WARNING("Failed to set sensor fps=%u, ret=%d\n", fps, ret);
-		return ret;
+		goto exit;
 	}
 	tuning->ctrls.fps = fps;
 	tisp_set_fps(fps);
-	return 0;
+exit:
+	private_mutex_unlock(&tx_isp_sensor_lock);
+	return ret;
 }
 
 /* The core driver changes the set at the end of a frame, see isp_daynight_switch. */
@@ -776,15 +782,22 @@ static int isp_wb_get(struct tuning_wb *wb)
 	return 0;
 }
 
-static void isp_sensor_get(struct isp_core_tuning_driver *tuning, struct tuning_sensor *sensor)
+static int isp_sensor_get(struct isp_core_tuning_driver *tuning, struct tuning_sensor *sensor)
 {
 	struct tx_isp_video_in *vin = &tuning_to_core(tuning)->vin;
+	int ret = -EPERM;
 
-	sensor->total_width = vin->attr->total_width;
-	sensor->total_height = vin->attr->total_height;
-	sensor->fps = vin->fps;
-	sensor->width = vin->vi_max_width;
-	sensor->height = vin->vi_max_height;
+	private_mutex_lock(&tx_isp_sensor_lock);
+	if (vin->attr) {
+		sensor->total_width = vin->attr->total_width;
+		sensor->total_height = vin->attr->total_height;
+		sensor->fps = vin->fps;
+		sensor->width = vin->vi_max_width;
+		sensor->height = vin->vi_max_height;
+		ret = 0;
+	}
+	private_mutex_unlock(&tx_isp_sensor_lock);
+	return ret;
 }
 
 /* Waits for the end of the next frame. count: how many there were since the node was opened */
@@ -939,7 +952,8 @@ static int isp_core_ops_g_ctrl(struct isp_core_tuning_driver *tuning, struct v4l
 		return isp_statis_get(ctrl->value, isp_ae_hist_origin_get, sizeof(struct tisp_ae_statis),
 				      sizeof(((struct tisp_ae_statis *)0)->hist));
 	case ISP_CTRL_AE_MIN:
-		tisp_g_ae_min(arg.words);
+		if (tisp_g_ae_min(arg.words))
+			return -1;
 		size = sizeof(arg.ae_min);
 		break;
 	case ISP_CTRL_AE_ZONE:
@@ -1016,7 +1030,9 @@ static int isp_core_ops_g_ctrl(struct isp_core_tuning_driver *tuning, struct v4l
 		break;
 
 	case ISP_CTRL_SENSOR_ATTR:
-		isp_sensor_get(tuning, &arg.sensor);
+		ret = isp_sensor_get(tuning, &arg.sensor);
+		if (ret)
+			return ret;
 		size = sizeof(arg.sensor);
 		break;
 	case ISP_CTRL_FPS:

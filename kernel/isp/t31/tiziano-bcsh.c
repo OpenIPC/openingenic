@@ -422,9 +422,9 @@ static s32 bcsh_drop_fraction(s32 v)
 }
 
 /* a function of the hue, given by two of the three points of table y */
-static u32 bcsh_hue_line(const u32 *y, int i)
+static u32 bcsh_hue_line(u32 hue, const u32 *y, int i)
 {
-	return tiz_line(bcsh_hue, HueIndex[i], HueIndex[i + 1], y[i], y[i + 1]);
+	return tiz_line(hue, HueIndex[i], HueIndex[i + 1], y[i], y[i + 1]);
 }
 
 /*
@@ -434,7 +434,7 @@ static u32 bcsh_hue_line(const u32 *y, int i)
 void tiziano_bcsh_Tccm_RGBYUV(s32 *out, const s32 *to_yuv, const s32 *ccm, const s32 *to_rgb)
 {
 	s32 row[3], u, v;
-	u32 cosv, sinv;
+	u32 hue, cosv, sinv;
 	int i, j, k;
 
 	for (i = 0; i < 3; i++) {
@@ -450,12 +450,14 @@ void tiziano_bcsh_Tccm_RGBYUV(s32 *out, const s32 *to_yuv, const s32 *ccm, const
 		}
 	}
 
-	if (bcsh_hue == 60) {
+	/* the user may change it at any moment */
+	hue = ACCESS_ONCE(bcsh_hue);
+	if (hue == 60) {
 		cosv = CosValue[1];
 		sinv = SinValue[1];
 	} else {
-		cosv = bcsh_hue_line(CosValue, bcsh_hue > 60);
-		sinv = bcsh_hue_line(SinValue, bcsh_hue > 60);
+		cosv = bcsh_hue_line(hue, CosValue, hue > 60);
+		sinv = bcsh_hue_line(hue, SinValue, hue > 60);
 	}
 
 	for (j = 0; j < 3; j++) {
@@ -465,7 +467,7 @@ void tiziano_bcsh_Tccm_RGBYUV(s32 *out, const s32 *to_yuv, const s32 *ccm, const
 		v = out[6 + j];
 		us = bcsh_mul(sinv, u, 0);
 		vs = bcsh_mul(sinv, v, 0);
-		if (bcsh_hue < 60) {
+		if (hue < 60) {
 			us = -us;
 			vs = -vs;
 		}

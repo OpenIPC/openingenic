@@ -102,6 +102,7 @@ struct tx_isp_core_device {
 	struct isp_core_tuning_driver *tuning;
 	struct vic_raw_pipe raw_pipe;	/* with "bypass" set: the VIC does channel 0's work */
 	char bin_path[64];		/* of the sensor's tuning file, or "" */
+	bool raw_stream;		/* the raw pipe was started and not cleared since */
 };
 
 #define sd_to_tx_isp_core_device(x) (container_of((x), struct tx_isp_core_device, sd))

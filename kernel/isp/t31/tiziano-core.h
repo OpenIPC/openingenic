@@ -335,6 +335,8 @@ int system_yvu_or_yuv(int yvu, unsigned int reg, unsigned int value);
 int tisp_init(struct tisp_sensor_info *sensor, char *path);
 int tisp_deinit(void);
 void tisp_deinit_free(void);
+extern struct mutex tisp_mem_lock;
+int tisp_day_or_night_set(int mode);
 int tisp_fw_process(void);
 u32 tisp_top_bypass(u32 value);
 int tiziano_load_parameters(char *path);

@@ -482,6 +482,15 @@ static void tisp_stat_free(struct tisp_stat_buf *buf)
 	}
 }
 
+/*
+ * The parameter sets, the masks and the netlink reply are there from
+ * tisp_init() to tisp_deinit().  A program may have its files open before and
+ * after that, and may be in the middle of a setting when another one stops the
+ * ISP: who uses them from a program holds this, and looks if they are there.
+ * The interrupt does not: it is off before tisp_deinit().
+ */
+DEFINE_MUTEX(tisp_mem_lock);
+
 static void tisp_tuning_free(struct tisp_tuning **t)
 {
 	if (*t) {
@@ -509,10 +518,12 @@ int tisp_deinit(void)
 	tisp_stat_free(&tispinfo.defog);
 	tisp_stat_free(&tispinfo.af);
 	tisp_stat_free(&tispinfo.wdr);
+	private_mutex_lock(&tisp_mem_lock);
 	tisp_tuning_free(&tparams_day);
 	tisp_tuning_free(&tparams_night);
 	tisp_tuning_free(&tparams_cust);
 	tisp_deinit_free();
+	private_mutex_unlock(&tisp_mem_lock);
 	return 0;
 }
 
@@ -670,7 +681,7 @@ int tisp_channel_fifo_clear(int channel)
 int tisp_channel_attr_set(int channel, struct tisp_channel_attr *attr)
 {
 	struct tisp_channel_attr *own = tisp_channel_attr(channel);
-	u32 width, height;
+	u32 x, y, width, height;
 
 	ISP_INFO("chan %d:input size is %d x %d,cattr fcrop en x y width height is %d, %d, %d, %d, %d,crop  %d, %d, %d, %d, %d,scaler is  %d, %d, %d\n",
 		 channel, tispinfo.width, tispinfo.height, attr->fcrop_enable, attr->fcrop_x,
@@ -681,18 +692,22 @@ int tisp_channel_attr_set(int channel, struct tisp_channel_attr *attr)
 		memcpy(own, attr, sizeof(*own));
 
 	if (!ds0_attr.fcrop_enable) {
-		ds0_attr.fcrop_x = 0;
-		ds0_attr.fcrop_y = 0;
-		ds0_attr.fcrop_width = tispinfo.width;
-		ds0_attr.fcrop_height = tispinfo.height;
-	} else if (ds0_attr.fcrop_width + ds0_attr.fcrop_x > tispinfo.width ||
-		   ds0_attr.fcrop_height + ds0_attr.fcrop_y > tispinfo.height) {
-		ISP_ERROR("%s:%d::fcrop attr is wrong!\n", __func__, __LINE__);
-		return -1;
+		ds0_attr.fcrop_x = x = 0;
+		ds0_attr.fcrop_y = y = 0;
+		ds0_attr.fcrop_width = width = tispinfo.width;
+		ds0_attr.fcrop_height = height = tispinfo.height;
+	} else {
+		/* another program may change the crop: what was checked is what is written */
+		x = ACCESS_ONCE(ds0_attr.fcrop_x);
+		y = ACCESS_ONCE(ds0_attr.fcrop_y);
+		width = ACCESS_ONCE(ds0_attr.fcrop_width);
+		height = ACCESS_ONCE(ds0_attr.fcrop_height);
+		if (width + x > tispinfo.width || height + y > tispinfo.height) {
+			ISP_ERROR("%s:%d::fcrop attr is wrong!\n", __func__, __LINE__);
+			return -1;
+		}
 	}
-	width = ds0_attr.fcrop_width;
-	height = ds0_attr.fcrop_height;
-	system_reg_write(ISP_MSCA_FCROP_POS, ds0_attr.fcrop_x << 16 | ds0_attr.fcrop_y);
+	system_reg_write(ISP_MSCA_FCROP_POS, x << 16 | y);
 	system_reg_write(ISP_MSCA_FCROP_SIZE, width << 16 | height);
 
 	if (!attr->scaler_enable) {
@@ -760,7 +775,8 @@ int tisp_event_push(struct tisp_event *event)
 	unsigned long flags;
 
 	local_irq_save(flags);
-	if (list_empty(&tevent_info.free)) {
+	/* no lists before the first tisp_event_init() */
+	if (!tevent_info.free.next || list_empty(&tevent_info.free)) {
 		ISP_WARNING("%s,%d: event free empty error\n", __func__, __LINE__);
 		local_irq_restore(flags);
 		return -1;

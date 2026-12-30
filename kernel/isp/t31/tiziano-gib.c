@@ -228,8 +228,10 @@ void tiziano_gib_deir_ir_interpolation(u32 ir)
 {
 	static u32 deir_flag, deir_flag_last;
 	static u32 r[DEIR_POINTS], g[DEIR_POINTS], b[DEIR_POINTS];
-	u32 *p = gib_ir_point;
+	u32 p[ARRAY_SIZE(gib_ir_point)];
 
+	/* the tuning tool may change them meanwhile */
+	memcpy(p, gib_ir_point, sizeof(p));
 	if (ir > p[3])
 		deir_flag = 0;
 	else if (ir > p[2])

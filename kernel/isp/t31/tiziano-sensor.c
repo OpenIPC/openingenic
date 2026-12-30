@@ -146,6 +146,8 @@ static int sensor_fps_control(int fps, struct tisp_sensor_ctrl *ctrl)
 {
 	struct tx_isp_sensor_attribute *attr = g_ispcore->vin.attr;
 
+	if (!attr)		/* the sensor was released */
+		return -1;
 	ctrl->hts = attr->total_width;
 	ctrl->vts = attr->total_height;
 	sensor_get_limits(ctrl);

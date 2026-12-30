@@ -908,6 +908,8 @@ void tisp_ae_mean_update(u32 *mean, u32 *dgain)
 {
 	u32 rows = (u16)_ae_parameter[AEP_ROWS], cols = (u16)_ae_parameter[AEP_COLS], x, y;
 
+	if (!IspAe0WmeanParam.zone)	/* before the first tiziano_ae_init() */
+		return;
 	for (y = 0; y < rows; y++)
 		for (x = 0; x < cols; x++)
 			wmean_new += IspAe0WmeanParam.zone[y * AE_MAX_NODES + x];
@@ -1492,13 +1494,18 @@ done:
 
 /* ---- limits ---- */
 
-/* the user's limit is taken, unless it is out of range: then he gets the old one back */
-static void ae_update_limit(u32 *user, u32 *limit, int bad)
+/*
+ * The user's limit is taken, unless it is out of range: then he gets the old
+ * one back. He may set it at any moment, so what was checked is what is taken.
+ */
+static void ae_update_limit(u32 *user, u32 *limit, u32 low, u32 high)
 {
-	if (bad)
+	u32 v = ACCESS_ONCE(*user);
+
+	if (v < low || v > high)
 		*user = *limit;
 	else
-		*limit = *user;
+		*limit = v;
 }
 
 int tisp_ae0_ctrls_update(void)
@@ -1506,16 +1513,14 @@ int tisp_ae0_ctrls_update(void)
 	struct tisp_ae_ctrls *c = &tisp_ae_ctrls;
 	u32 **l = IspAeExp;
 
-	ae_update_limit(&c->max_integration_time, l[MAX_IT],
-			c->max_integration_time > sensor_ctrl.max_integration_time);
-	ae_update_limit(&c->max_again, l[MAX_AGAIN], c->max_again > tisp_math_exp2(sensor_ctrl.max_again, 16, 10));
-	ae_update_limit(&c->max_dgain, l[MAX_DGAIN], c->max_dgain > tisp_math_exp2(sensor_ctrl.max_dgain, 16, 10));
-	ae_update_limit(&c->max_isp_dgain, l[MAX_ISP_DGAIN], 0);
-	ae_update_limit(&c->min_integration_time, l[MIN_IT],
-			c->min_integration_time < sensor_ctrl.min_integration_time);
-	ae_update_limit(&c->min_again, l[MIN_AGAIN], c->min_again < GAIN_ONE);
-	ae_update_limit(&c->min_dgain, l[MIN_DGAIN], c->min_dgain < GAIN_ONE);
-	ae_update_limit(&c->min_isp_dgain, l[MIN_ISP_DGAIN], 0);
+	ae_update_limit(&c->max_integration_time, l[MAX_IT], 0, sensor_ctrl.max_integration_time);
+	ae_update_limit(&c->max_again, l[MAX_AGAIN], 0, tisp_math_exp2(sensor_ctrl.max_again, 16, 10));
+	ae_update_limit(&c->max_dgain, l[MAX_DGAIN], 0, tisp_math_exp2(sensor_ctrl.max_dgain, 16, 10));
+	ae_update_limit(&c->max_isp_dgain, l[MAX_ISP_DGAIN], 0, UINT_MAX);
+	ae_update_limit(&c->min_integration_time, l[MIN_IT], sensor_ctrl.min_integration_time, UINT_MAX);
+	ae_update_limit(&c->min_again, l[MIN_AGAIN], GAIN_ONE, UINT_MAX);
+	ae_update_limit(&c->min_dgain, l[MIN_DGAIN], GAIN_ONE, UINT_MAX);
+	ae_update_limit(&c->min_isp_dgain, l[MIN_ISP_DGAIN], 0, UINT_MAX);
 	return 0;
 }
 
@@ -1526,17 +1531,15 @@ int tisp_ae1_ctrls_update(void)
 
 	if (IspAeFlag[FLAG_WDR] != 1)
 		return 0;
-	ae_update_limit(&c->max_integration_time_short, l[MAX_IT],
-			c->max_integration_time_short > sensor_ctrl.max_integration_time_short);
-	ae_update_limit(&c->max_again_short, l[MAX_AGAIN],
-			c->max_again_short > tisp_math_exp2(sensor_ctrl.max_again_short, 16, 10));
-	ae_update_limit(&c->max_dgain_short, l[MAX_DGAIN], c->max_dgain_short > GAIN_ONE);
-	ae_update_limit(&c->max_isp_dgain_short, l[MAX_ISP_DGAIN], 0);
-	ae_update_limit(&c->min_integration_time_short, l[MIN_IT],
-			c->min_integration_time_short < sensor_ctrl.min_integration_time_short);
-	ae_update_limit(&c->min_again_short, l[MIN_AGAIN], c->min_again_short < GAIN_ONE);
-	ae_update_limit(&c->min_dgain_short, l[MIN_DGAIN], c->min_dgain_short < GAIN_ONE);
-	ae_update_limit(&c->min_isp_dgain_short, l[MIN_ISP_DGAIN], 0);
+	ae_update_limit(&c->max_integration_time_short, l[MAX_IT], 0, sensor_ctrl.max_integration_time_short);
+	ae_update_limit(&c->max_again_short, l[MAX_AGAIN], 0,
+			tisp_math_exp2(sensor_ctrl.max_again_short, 16, 10));
+	ae_update_limit(&c->max_dgain_short, l[MAX_DGAIN], 0, GAIN_ONE);
+	ae_update_limit(&c->max_isp_dgain_short, l[MAX_ISP_DGAIN], 0, UINT_MAX);
+	ae_update_limit(&c->min_integration_time_short, l[MIN_IT], sensor_ctrl.min_integration_time_short, UINT_MAX);
+	ae_update_limit(&c->min_again_short, l[MIN_AGAIN], GAIN_ONE, UINT_MAX);
+	ae_update_limit(&c->min_dgain_short, l[MIN_DGAIN], GAIN_ONE, UINT_MAX);
+	ae_update_limit(&c->min_isp_dgain_short, l[MIN_ISP_DGAIN], 0, UINT_MAX);
 	return 0;
 }
 
@@ -1598,6 +1601,8 @@ void tiziano_ae_init_exp_th(void)
 
 int tisp_ae_g_min(u32 *min)
 {
+	if (!IspAeExp[MIN_IT])	/* before the first tiziano_ae_init() */
+		return -1;
 	min[0] = *IspAeExp[MIN_IT];
 	min[1] = *IspAeExp[MIN_AGAIN];
 	return 0;
@@ -1609,6 +1614,8 @@ int tisp_ae_s_min(struct tisp_ae_min min)
 	struct tisp_ae_ctrls *c = &tisp_ae_ctrls;
 	u32 **l = IspAeExp;
 
+	if (!l[MAX_IT])		/* before the first tiziano_ae_init() */
+		return -1;
 	isp_printf(ISP_INFO_LEVEL, "ae it min is %d, min again is %d,min it short is %d, min again short is %d\n",
 		   min.integration_time, min.again, min.integration_time_short, min.again_short);
 	if (min.integration_time == 0 || min.integration_time > *l[MAX_IT])
@@ -2290,12 +2297,14 @@ static u32 ae_rest_gain(u32 again, u32 dgain, u32 isp_dgain, u32 real)
 }
 
 /* does what the user's algorithm wants */
-void tisp_ae_algo_handle(const struct tisp_ae_algo_attr *a)
+int tisp_ae_algo_handle(const struct tisp_ae_algo_attr *a)
 {
 	struct tisp_ae_ctrls *c = &tisp_ae_ctrls;
 	struct tisp_sensor_regs regs;
 	u32 it, gain, real, dg, ev, tgain, log2;
 
+	if (!sensor_ctrl.alloc_integration_time)	/* before the first tisp_init() */
+		return -1;
 	gain = a->again;
 	it = sensor_ctrl.alloc_integration_time(a->integration_time, &regs);
 	if (it != a->integration_time)
@@ -2346,4 +2355,5 @@ void tisp_ae_algo_handle(const struct tisp_ae_algo_attr *a)
 		c->again_db = log2;
 		ta_custom_again = real;
 	}
+	return 0;
 }

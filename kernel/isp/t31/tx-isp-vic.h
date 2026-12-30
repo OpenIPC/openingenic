@@ -160,7 +160,7 @@ struct tx_isp_vic_device {
 	bool started;
 
 	/* the raw pipe */
-	struct vic_raw_pipe *raw_pipe;
+	struct vic_raw_pipe raw_pipe;	/* a copy, only changed when no pipe runs */
 	struct vic_pipo_buffer pipo_buf[VIC_DMA_BANKS];
 	spinlock_t buf_lock;
 	struct list_head queue_head;	/* from the channel, no bank yet */
