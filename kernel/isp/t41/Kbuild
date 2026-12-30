@@ -1,35 +1,60 @@
-MODULE_NAME := tx-isp-$(SOC)
+MODULE_NAME := tx-isp-t41
 OUT := $(MODULE_NAME)
 
 DIR=isp/$(SOC)
 
 SRCS := \
+  $(DIR)/platform.c \
+  $(DIR)/tiziano-adr.c \
+  $(DIR)/tiziano-ae.c \
+  $(DIR)/tiziano-af.c \
+  $(DIR)/tiziano-api.c \
+  $(DIR)/tiziano-awb.c \
+  $(DIR)/tiziano-bcsh.c \
+  $(DIR)/tiziano-blc.c \
+  $(DIR)/tiziano-ccm.c \
+  $(DIR)/tiziano-cdns.c \
+  $(DIR)/tiziano-clm.c \
+  $(DIR)/tiziano-core.c \
+  $(DIR)/tiziano-csc.c \
+  $(DIR)/tiziano-defog.c \
+  $(DIR)/tiziano-dmsc.c \
+  $(DIR)/tiziano-dpc.c \
+  $(DIR)/tiziano-gamma.c \
+  $(DIR)/tiziano-gib.c \
+  $(DIR)/tiziano-gsm.c \
+  $(DIR)/tiziano-hldc.c \
+  $(DIR)/tiziano-lce.c \
+  $(DIR)/tiziano-lsc.c \
+  $(DIR)/tiziano-math.c \
+  $(DIR)/tiziano-mdns.c \
+  $(DIR)/tiziano-msca.c \
+  $(DIR)/tiziano-params.c \
+  $(DIR)/tiziano-raw.c \
+  $(DIR)/tiziano-sdns.c \
+  $(DIR)/tiziano-sensor.c \
+  $(DIR)/tiziano-table.c \
+  $(DIR)/tiziano-tmo.c \
+  $(DIR)/tiziano-tstp.c \
+  $(DIR)/tiziano-update.c \
+  $(DIR)/tiziano-wdr.c \
+  $(DIR)/tiziano-ydns.c \
+  $(DIR)/tiziano-ysp.c \
+  $(DIR)/tx-isp-core-tuning.c \
+  $(DIR)/tx-isp-core.c \
+  $(DIR)/tx-isp-csi.c \
+  $(DIR)/tx-isp-device.c \
+  $(DIR)/tx-isp-frame-channel.c \
   $(DIR)/tx-isp-funcs.c \
-  $(DIR)/tx-isp-module.c
-
-# T41 ships blobs for both vendor kernels. Pick by the kernel being built
-# (VERSION/PATCHLEVEL/SUBLEVEL come from its top Makefile), not by KDIR,
-# which Buildroot and a plain `make -C <kernel> M=$PWD` never set.
-ifeq ($(SOC),t41)
-  KVERSION := $(VERSION)-$(PATCHLEVEL)-$(SUBLEVEL)
-else ifeq ($(SOC),t40)
-  KVERSION := 4-4-94
-endif
+  $(DIR)/tx-isp-interrupt.c \
+  $(DIR)/tx-isp-ivdc.c \
+  $(DIR)/tx-isp-module.c \
+  $(DIR)/tx-isp-vic.c \
+  $(DIR)/tx-isp-video-in.c \
+  $(DIR)/tx-isp-videobuf.c
 
 OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
-OBJS += $(DIR)/libt41-firmware-$(KVERSION).a
 
 $(OUT)-objs := $(OBJS)
 
 obj-m += $(OUT).o
-
-# The T41 ISP blob is built with Ingenic's -mmxu3: its ELF header carries
-# e_flags 0x800 (`mxu3.x` to the SDK's readelf), which upstream binutils
-# does not know and refuses to merge with our objects. The vendor's own
-# tx-isp-t41.ko links this same blob (same md5) and keeps the flag, so
-# tell ld not to enforce it -- on this module only, both at the -r link
-# and at the .ko link -- rather than editing the blob.
-ifeq ($(SOC),t41)
-%/$(OUT).o: ldflags-y += --no-warn-mismatch
-%/$(OUT).ko: LDFLAGS_MODULE += --no-warn-mismatch
-endif
