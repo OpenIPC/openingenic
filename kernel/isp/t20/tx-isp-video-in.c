@@ -294,8 +294,12 @@ static long subdev_core_ops_set_input(struct tx_isp_video_in_device *vi, int *in
 	sd = &sensor->sd;
 	arg.value = (int)&sensor->video;
 	sd->v4l2_dev->notify(sd, TX_ISP_NOTIFY_SYNC_VIDEO_IN, &arg);
-	if(arg.ret != ISP_SUCCESS)
-		goto err_exit;
+	if(arg.ret != ISP_SUCCESS){
+		if(arg.ret == -ENOIOCTLCMD)	/* a success for the caller, and the sensor stays */
+			goto err_exit;
+		ret = arg.ret;	/* was a success, too */
+		goto err_undo;
+	}
 
 	ret = tx_isp_pipeline_call(vi->p, prepare); //&sensor->video);
 	if(ret != ISP_SUCCESS){
@@ -309,9 +313,15 @@ static long subdev_core_ops_set_input(struct tx_isp_video_in_device *vi, int *in
 	}
 
 	return ISP_SUCCESS;
+err_init:
 err_prepare:
 	tx_isp_pipeline_call(vi->p, unprepare);
-err_init:
+err_undo:
+	/* else the next call finds the sensor selected and does nothing */
+	vi->p->subdevs[vi->sd.grp_id] = NULL;
+	vi->active = NULL;
+	arg.value = 0;
+	sd->v4l2_dev->notify(sd, TX_ISP_NOTIFY_SYNC_VIDEO_IN, &arg);
 err_exit:
 	return ret;
 }
