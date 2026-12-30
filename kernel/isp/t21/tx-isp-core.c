@@ -438,7 +438,7 @@ static int ispcore_frame_channel_streamoff(struct tx_isp_subdev_pad *pad)
 {
 	struct tx_isp_core_device *core = tx_isp_get_subdevdata(pad->sd);
 	struct isp_core_output_channel *chan = pad->priv;
-	struct tx_isp_sensor_attribute *attr = core->vin.attr;
+	struct tx_isp_sensor_attribute *attr;
 	unsigned long flags = 0;
 	bool running;
 	int i;
@@ -448,6 +448,12 @@ static int ispcore_frame_channel_streamoff(struct tx_isp_subdev_pad *pad)
 
 	private_spin_lock_irqsave(&chan->slock, flags);
 	running = chan->state == TX_ISP_MODULE_RUNNING;
+	/* under the lock another process cannot turn the sensor off meanwhile; it may be off: was not checked */
+	attr = core->vin.attr;
+	if (running && attr) {
+		attr->again = 0;
+		attr->integration_time = 0;
+	}
 	private_spin_unlock_irqrestore(&chan->slock, flags);
 	if (!running)
 		return 0;
@@ -458,8 +464,6 @@ static int ispcore_frame_channel_streamoff(struct tx_isp_subdev_pad *pad)
 	chan->state = TX_ISP_MODULE_INIT;
 	pad->state = TX_ISP_PADSTATE_LINKED;
 	memset(&chan->fmt, 0, sizeof(chan->fmt));
-	attr->again = 0;
-	attr->integration_time = 0;
 	return 0;
 }
 
@@ -693,11 +697,17 @@ static int ispcore_core_ops_init(struct tx_isp_subdev *sd, int on)
 	}
 	ispcore_fill_sensor_info(core, &info);
 	info.bayer = pattern;
-	tisp_init(&info);
+	if (tisp_init(&info)) {
+		/* the original went on, and its process used an event queue that was never set up */
+		ISP_ERROR("%s[%d] Failed to start the firmware!\n", __func__, __LINE__);
+		tisp_deinit();
+		return -EINVAL;
+	}
 
 	core->process_thread = private_kthread_run(isp_fw_process, NULL, "isp_fw_process");
 	if (IS_ERR_OR_NULL(core->process_thread)) {
 		ISP_ERROR("%s[%d] kthread_run was failed!\n", __func__, __LINE__);
+		tisp_deinit();	/* the next start would lose all its buffers */
 		return -EINVAL;
 	}
 	core->state = TX_ISP_MODULE_INIT;
@@ -871,7 +881,7 @@ static const char *isp_pattern_name(unsigned int code)
 	return pattern < 4 ? bayer[pattern] : rgbir[pattern - 4];
 }
 
-static int isp_info_show(struct seq_file *m, void *v)
+static int isp_info_show_locked(struct seq_file *m)
 {
 	struct tx_isp_core_device *core = tx_isp_get_subdevdata((struct tx_isp_subdev *)m->private);
 	struct isp_core_tuning_driver *tuning = core->tuning;
@@ -922,6 +932,16 @@ static int isp_info_show(struct seq_file *m, void *v)
 	len += private_seq_printf(m, "debug : %d,%d,(%d,%d,%d),%d,%d(%u),%d\n", isp_err, isp_err1,
 				  isp_err2[0], isp_err2[1], isp_err2[2], isp_err3,
 				  isp_overflow, isp_overflow_fstfId, isp_breakfrm);
+	return len;
+}
+
+static int isp_info_show(struct seq_file *m, void *v)
+{
+	int len;
+
+	tx_isp_entry_lock();
+	len = isp_info_show_locked(m);
+	tx_isp_entry_unlock();
 	return len;
 }
 

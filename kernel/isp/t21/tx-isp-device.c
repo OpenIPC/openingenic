@@ -677,6 +677,8 @@ static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned 
 	struct miscdevice *dev = filp->private_data;
 	struct tx_isp_module *module = miscdev_to_module(dev);
 	int ret = 0;
+
+	tx_isp_entry_lock();
 	switch(cmd){
 		case VIDIOC_ENUMINPUT:
 			ret = tx_isp_sensor_enum_input(module, arg);
@@ -726,6 +728,7 @@ static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned 
 		default:
 			break;
 	}
+	tx_isp_entry_unlock();
 	return ret;
 }
 
@@ -739,6 +742,7 @@ static int tx_isp_open(struct inode *inode, struct file *file)
 	int index = 0;
 	int ret = 0;
 
+	tx_isp_entry_lock();
 	private_mutex_lock(&ispdev->mlock);
 	if(ispdev->refcnt){
 		ispdev->refcnt++;
@@ -763,6 +767,7 @@ static int tx_isp_open(struct inode *inode, struct file *file)
 		ispdev->refcnt = 1;
 exit:
 	private_mutex_unlock(&ispdev->mlock);
+	tx_isp_entry_unlock();
 	return ret;
 }
 
@@ -775,6 +780,7 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 	struct tx_isp_subdev *subdev = NULL;
 	int ret = 0;
 	int index = 0;
+	tx_isp_entry_lock();
 	private_mutex_lock(&ispdev->mlock);
 	if(--ispdev->refcnt)
 		goto exit;
@@ -795,6 +801,7 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 
 exit:
 	private_mutex_unlock(&ispdev->mlock);
+	tx_isp_entry_unlock();
 	return ret;
 }
 

@@ -114,10 +114,12 @@ static u32 lsc_weaken(u32 word, u32 str, u32 one)
 /* makes the grid for the colour temperature and gain, if they need another one */
 int jz_isp_lsc_ct(void)
 {
-	const u32 *p = tiziano_lsc_ct_points;
+	u32 p[ARRAY_SIZE(tiziano_lsc_ct_points)];
 	u32 str = 0x1000, one = 0, n = lsc_words(), i, j, w[3];
 	bool same;
 
+	/* the tuning tool may change them meanwhile */
+	memcpy(p, tiziano_lsc_ct_points, sizeof(p));
 	if (lsc_gain_old != GAIN_NONE)
 		str = tisp_simple_intp(lsc_gain_old >> 16, lsc_gain_old & 0xffff, mesh_lsc_str);
 

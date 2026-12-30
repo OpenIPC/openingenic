@@ -1097,18 +1097,28 @@ void tisp_set_ag_func(const struct ae_tune_param *p)
 
 /* ---- limits ---- */
 
+/*
+ * The user's limit is taken, unless it is out of range: then he gets the old
+ * one back. He may set it at any moment, so what was checked is what is taken.
+ */
+static void ae_update_limit(u32 *user, u32 *limit, u32 low, u32 high)
+{
+	u32 v = ACCESS_ONCE(*user);
+
+	if (v < low || v > high)
+		*user = *limit;
+	else
+		*limit = v;
+}
+
 /* the user's limits go into _exp_parameter, unless they are over the sensor's */
 int tisp_ae_ctrls_update(void)
 {
 	struct tisp_ae_ctrls *c = &tisp_ae_ctrls;
 	u32 *exp = _exp_parameter;
 
-	if (c->max_integration_time > sensor_ctrl.max_integration_time)
-		c->max_integration_time = exp[EXP_MAX_IT];
-	exp[EXP_MAX_IT] = c->max_integration_time;
-	if (c->max_again > tisp_math_exp2(sensor_ctrl.max_again, 16, 10))
-		c->max_again = exp[EXP_MAX_AGAIN];
-	exp[EXP_MAX_AGAIN] = c->max_again;
+	ae_update_limit(&c->max_integration_time, &exp[EXP_MAX_IT], 0, sensor_ctrl.max_integration_time);
+	ae_update_limit(&c->max_again, &exp[EXP_MAX_AGAIN], 0, tisp_math_exp2(sensor_ctrl.max_again, 16, 10));
 	exp[EXP_MAX_ISP_DGAIN] = c->max_isp_dgain;
 	return 0;
 }

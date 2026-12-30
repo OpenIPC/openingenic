@@ -16,6 +16,7 @@
 #include "include/tx-isp-debug.h"
 #include "include/txx-funcs.h"
 #include "tiziano-core.h"
+#include "tx-isp-core.h"
 
 #define TISP_NETLINK_PROTO	23
 #define TISP_NETLINK_PORT	50	/* the tuning tool's port id */
@@ -35,8 +36,11 @@ static void netlink_rcv_msg(struct sk_buff *skb)
 	nlh = nlmsg_hdr(skb);
 	if (nlh->nlmsg_len < NLMSG_HDRLEN || nlh->nlmsg_len > skb->len)
 		return;
+	/* the message may come at the moment of a stop, that takes the reply's buffer away */
+	tx_isp_entry_lock();
 	if (process)
 		process(NLMSG_DATA(nlh), nlh->nlmsg_len - NLMSG_HDRLEN);
+	tx_isp_entry_unlock();
 }
 
 struct netlink_kernel_cfg nlcfg = {
@@ -286,6 +290,8 @@ int tisp_param_operate_process(struct tisp_msg *msg, u32 msg_len)
 	int len = 0;
 
 	if (msg_len < sizeof(*msg))
+		return -1;
+	if (!opmsg)			/* stopped: was not checked */
 		return -1;
 
 	switch (msg->type) {

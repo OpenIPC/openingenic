@@ -85,6 +85,8 @@ extern unsigned int vic_frame_id;
 /* channel 0's buffers, the frame channels': the number, and the first one's address */
 extern unsigned int msca_ch_nrvbs;
 extern unsigned int msca_ch_buf_addr;
+extern bool msca_ch_buf_gone;
+extern struct mutex msca_ch_mlock;
 
 void dump_vic_reg(struct tx_isp_vic_device *vsd);
 void check_vic_error(void);

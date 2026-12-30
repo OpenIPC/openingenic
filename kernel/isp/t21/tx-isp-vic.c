@@ -422,7 +422,7 @@ static int vic_snap(struct tx_isp_vic_device *vsd, bool borrow)
 	long left;
 	int ret;
 
-	if (borrow && msca_ch_nrvbs < 2) {
+	if (borrow && (msca_ch_nrvbs < 2 || msca_ch_buf_gone)) {
 		ISP_WARNING("nrvbs < 2, channel0 framesource memory no enough!!!!!!!!!\n");
 		return -ENOMEM;
 	}
@@ -499,7 +499,11 @@ static ssize_t isp_vic_cmd_set(struct file *file, const char __user *buffer, siz
 	save = !strcmp(buf, "saveraw");
 	if (save || !strcmp(buf, "snapraw")) {
 		private_mutex_lock(&vsd->snap_mlock);
+		if (save)
+			private_mutex_lock(&msca_ch_mlock);	/* a stop waits for the frame */
 		ret = vic_snap(vsd, save);
+		if (save)
+			private_mutex_unlock(&msca_ch_mlock);
 		private_mutex_unlock(&vsd->snap_mlock);
 		if (ret)
 			return ret;

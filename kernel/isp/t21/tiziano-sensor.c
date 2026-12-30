@@ -147,6 +147,8 @@ static void sensor_get_limits(struct tisp_sensor_ctrl *ctrl)
 
 static int sensor_fps_control(int fps, struct tisp_sensor_ctrl *ctrl)
 {
+	if (!g_ispcore->vin.attr)	/* no sensor any more: was not checked */
+		return -1;
 	sensor_get_limits(ctrl);
 	return g_ispcore->vin.fps;
 }

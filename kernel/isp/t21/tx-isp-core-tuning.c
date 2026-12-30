@@ -160,6 +160,10 @@ static int isp_expr_set(struct isp_core_tuning_driver *tuning, const struct tuni
 			attr.integration_time = expr->time;
 			break;
 		case 1:
+			if (!core->vin.attr) {	/* no sensor: was not checked */
+				ISP_WARNING("err: %s,%d no sensor\n", __func__, __LINE__);
+				return -1;
+			}
 			line_us = core->vin.attr->one_line_expr_in_us;
 			if (!line_us) {
 				ISP_WARNING("err: %s,%d one_line_expr_in_us = 0\n", __func__, __LINE__);
@@ -278,14 +282,17 @@ static int isp_fps_set(struct isp_core_tuning_driver *tuning, int fps)
 
 	if (fps == tuning_to_core(tuning)->vin.fps)
 		return 0;
+	if (!tuning_to_core(tuning)->vin.attr) {	/* no sensor: was not checked */
+		ISP_WARNING("Failed to set sensor fps=%u, no sensor\n", fps);
+		return -1;
+	}
 	ret = tx_isp_call_subdev_notify(tuning->parent, TX_ISP_EVENT_SENSOR_FPS, &fps);
 	if (ret) {
 		ISP_WARNING("Failed to set sensor fps=%u, ret=%d\n", fps, ret);
 		return ret;
 	}
 	tuning->ctrls.fps = fps;
-	tisp_set_fps(fps);
-	return 0;
+	return tisp_set_fps(fps);
 }
 
 /* The firmware has the curve in words. */
@@ -767,7 +774,7 @@ static int isp_core_ops_g_ctrl(struct isp_core_tuning_driver *tuning, struct v4l
 
 /* ---------------------------------- node --------------------------------- */
 
-static long isp_core_tunning_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+static long isp_core_tuning_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct isp_core_tuning_driver *tuning = file_to_tuning(file);
 	struct isp_image_tuning_default_ctrl ctrl;
@@ -800,13 +807,27 @@ static long isp_core_tunning_unlocked_ioctl(struct file *file, unsigned int cmd,
 	return ret == -ENOIOCTLCMD ? 0 : ret;
 }
 
+static long isp_core_tunning_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	long ret;
+
+	tx_isp_entry_lock();
+	ret = isp_core_tuning_ioctl(file, cmd, arg);
+	tx_isp_entry_unlock();
+	return ret;
+}
+
 static int isp_core_tunning_open(struct inode *inode, struct file *file)
 {
 	struct isp_core_tuning_driver *tuning = file_to_tuning(file);
 
-	if (tuning->state != TUNING_ACTIVE)
+	tx_isp_entry_lock();
+	if (tuning->state != TUNING_ACTIVE) {
+		tx_isp_entry_unlock();
 		return -1;
+	}
 	tuning->state = TUNING_OPENED;
+	tx_isp_entry_unlock();
 	return 0;
 }
 
@@ -815,7 +836,9 @@ static int isp_core_tunning_release(struct inode *inode, struct file *file)
 	struct isp_core_tuning_driver *tuning = file_to_tuning(file);
 
 	ISP_INFO("##### %s %d #####\n", __func__, __LINE__);
+	tx_isp_entry_lock();
 	tuning->state = TUNING_ACTIVE;
+	tx_isp_entry_unlock();
 	return 0;
 }
 

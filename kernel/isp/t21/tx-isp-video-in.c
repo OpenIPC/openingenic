@@ -303,8 +303,11 @@ static long subdev_sensor_ops_set_input(struct tx_isp_subdev *sd, int *index)
 	}
 	private_mutex_unlock(&vi->mlock);
 
-	/* if the index isn't find in the list of sensors that has been registered.*/
-	if(sensor->index != *index){
+	/*
+	 * if the index isn't find in the list of sensors that has been registered.
+	 * At the list's end "sensor" is no sensor.
+	 */
+	if(&sensor->list == &vi->sensors){
 		ISP_ERROR("Failed to the set input sensor(%d) that .\n", *index);
 		return -EINVAL;
 	}
@@ -626,7 +629,7 @@ static int video_input_set_mscaler(const char *cmd)
 	return 0;
 }
 
-static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer, size_t count, loff_t *f_pos)
+static ssize_t video_input_cmd(struct file *file, const char __user *buffer, size_t count, loff_t *f_pos)
 {
 	int ret = 0;
 	struct seq_file *m = file->private_data;
@@ -675,6 +678,17 @@ static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer,
 	}
 	private_kfree(buf);
 	return count;
+}
+
+/* the sensor can't go away before the command's end */
+static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer, size_t count, loff_t *f_pos)
+{
+	ssize_t ret;
+
+	tx_isp_entry_lock();
+	ret = video_input_cmd(file, buffer, count, f_pos);
+	tx_isp_entry_unlock();
+	return ret;
 }
 
 static int video_input_cmd_open(struct inode *inode, struct file *file)

@@ -86,7 +86,8 @@ void tisp_flip_enable(int enable)
 /* fps: numerator << 16 | denominator */
 int tisp_set_fps(int fps)
 {
-	int ret = sensor_ctrl.fps_control((fps >> 16) / (fps & 0xffff) & 0xff, &sensor_ctrl);
+	int ret = !sensor_ctrl.fps_control ? -1 :	/* before the first tisp_init(): was not checked */
+		sensor_ctrl.fps_control((fps >> 16) / (fps & 0xffff) & 0xff, &sensor_ctrl);
 
 	if (ret < 0) {
 		ISP_ERROR("fps get wrong!\n");
@@ -149,15 +150,16 @@ void tisp_set_sharpness(u8 value)
 	};
 	s32 stren[2][SP_ARRAYS][SP_POINTS];	/* day, night */
 	int size = sizeof(stren[0][0]);
+	u32 night = ACCESS_ONCE(day_night);	/* may change meanwhile */
 	int i;
 
 	memcpy(stren, custom_eff.dmsc, sizeof(stren));
 	custom_eff_scale(&stren[0][0][0], sizeof(stren) / sizeof(s32), value, SP_STREN_MAX);
 
-	if (day_night == 0 || day_night == 1) {
+	if (night <= 1) {
 		for (i = 0; i < SP_ARRAYS; i++)
-			tisp_dmsc_param_array_set(id[i], stren[day_night][i], &size);
-		tparams_set_sharpness(&tparams, stren[day_night]);
+			tisp_dmsc_param_array_set(id[i], stren[night][i], &size);
+		tparams_set_sharpness(&tparams, stren[night]);
 	} else {
 		ISP_ERROR("%s:%d::Can't support this day or night mode!!!\n", __func__, __LINE__);
 	}
