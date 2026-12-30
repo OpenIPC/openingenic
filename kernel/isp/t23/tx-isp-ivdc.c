@@ -763,6 +763,7 @@ static ssize_t ivdc_misc_read(struct file *file, char __user *buffer, size_t cou
 }
 
 static struct file_operations ivdc_misc_fops = {
+	.owner = THIS_MODULE,	/* no rmmod while it is open: was missing */
 	.open = ivdc_misc_open,
 	.release = ivdc_misc_release,
 	.read = ivdc_misc_read,
@@ -812,6 +813,7 @@ static int tx_isp_ivdc_probe(struct platform_device *pdev)
 	ivdc->misc.fops = &ivdc_misc_fops;
 	if (private_misc_register(&ivdc->misc) < 0) {
 		ISP_ERROR("Failed to register isp-ivdc!\n");
+		private_platform_set_drvdata(pdev, NULL);	/* it is freed */
 		ret = -ENOENT;
 		goto err_subdev;
 	}

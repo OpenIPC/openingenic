@@ -1279,9 +1279,9 @@ static int tx_isp_match_and_register_platforms(struct tx_isp_device_descriptor *
 					pform[dev_index].dev = NULL;
 					goto error;
 				}
-				if(drv->probe)
-					drv->probe(dev);
-				pform[dev_index].drv = drv;
+				/* after a failed probe() there is nothing to remove: the original called remove() with no device */
+				if(!drv->probe || !drv->probe(dev))
+					pform[dev_index].drv = drv;
 				break;
 			}
 		}
@@ -1557,7 +1557,7 @@ EXPORT_SYMBOL(tx_isp_subdev_init);
 void tx_isp_subdev_deinit(struct tx_isp_subdev *sd)
 {
 	struct tx_isp_module *module = &sd->module;
-	if(module->ops)
+	if(module->ops && module->miscdev.fops)	/* it may not be registered: was not checked */
 		private_misc_deregister(&module->miscdev);
 
 	isp_subdev_release_clks(sd);
@@ -1634,6 +1634,7 @@ int tx_isp_create_graph_and_nodes(struct tx_isp_device* ispdev)
 			if (ret < 0) {
 				ret = -ENOENT;
 				ISP_ERROR("Failed to register tx-isp miscdev(%d.%d)!\n", module->desc.parentid, module->desc.unitid);
+				module->miscdev.fops = NULL;
 				goto failed_misc_register;
 			}
 		}
@@ -1649,12 +1650,14 @@ failed_misc_register:
 			continue;
 		if(module->ops){
 			private_misc_deregister(&module->miscdev);
+			module->miscdev.fops = NULL;	/* tx_isp_subdev_deinit() did it again */
 		}
 	}
 	return ret;
 }
 
 static struct file_operations tx_isp_fops = {
+	.owner = THIS_MODULE,	/* no rmmod while it is open: was missing */
 	.open = tx_isp_open,
 	.release = tx_isp_release,
 	.unlocked_ioctl = tx_isp_unlocked_ioctl,

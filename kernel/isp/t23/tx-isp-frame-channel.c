@@ -756,7 +756,21 @@ static int frame_channel_vb2_qbuf(struct tx_isp_frame_channel *chan, unsigned lo
 	 * If not, the buffer will be given to driver on next streamon.
 	 */
 	if (q->streaming)
-		__enqueue_in_driver(vb);
+		ret = __enqueue_in_driver(vb);
+	if (ret && ret != -ENOIOCTLCMD) {
+		/* the ISP refused it, and it stays the program's: the original kept it and reported success */
+		private_spin_lock_irqsave(&chan->slock, flags);
+		if (vb->state == FS_VB2_BUF_STATE_ACTIVE) {
+			list_del(&vb->queued_entry);
+			vb->state = FS_VB2_BUF_STATE_DEQUEUED;
+			q->queued_count--;
+		} else {
+			ret = 0;	/* a late interrupt ended it: DQBUF gives it */
+		}
+		private_spin_unlock_irqrestore(&chan->slock, flags);
+		if (ret)
+			return ret;
+	}
 	vb->buf_state = 30;
 
 	/* Fill buffer information for the userspace */
@@ -1034,8 +1048,13 @@ static int frame_channel_vb2_streamon(struct tx_isp_frame_channel *chan, unsigne
 	 * If any buffers were queued before streamon,
 	 * we can now pass them to driver for processing.
 	 */
-	list_for_each_entry(vb, &q->queued_list, queued_entry)
-		__enqueue_in_driver(vb);
+	list_for_each_entry(vb, &q->queued_list, queued_entry) {
+		ret = __enqueue_in_driver(vb);
+		if (ret && ret != -ENOIOCTLCMD) {	/* was not checked */
+			__vb2_queue_cancel(q);
+			return ret;
+		}
+	}
 
 	/*
 	 * Let driver notice that streaming state has been enabled.
@@ -1333,6 +1352,7 @@ static int frame_channel_release(struct inode *inode, struct file *file)
 }
 
 static struct file_operations fs_channel_ops ={
+	.owner		= THIS_MODULE,	/* no rmmod while it is open: was missing */
 	.open 		= frame_channel_open,
 	.release 	= frame_channel_release,
 	.unlocked_ioctl	= frame_channel_unlocked_ioctl,
