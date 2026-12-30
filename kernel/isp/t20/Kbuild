@@ -32,8 +32,10 @@ SRCS := \
     $(DIR)/apical-isp/sensor_drv.o \
     $(DIR)/apical-isp/system_chardev.o
 
+include $(src)/isp/apical-fw/Kbuild
+
 OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
-OBJS += $(DIR)/libapical_isp.a
+OBJS += $(APICAL_FW_SRCS:%.c=%.o)
 
 $(OUT)-objs := $(OBJS)
 

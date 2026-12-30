@@ -37,8 +37,10 @@ SRCS := \
     $(DIR)/videoin/tx-isp-vic.c \
     $(DIR)/videoin/tx-isp-video-in.c
 
+include $(src)/isp/apical-fw/Kbuild
+
 OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
-OBJS += $(DIR)/apical-isp/libapical_isp.a
+OBJS += $(APICAL_FW_SRCS:%.c=%.o)
 
 $(OUT)-objs := $(OBJS)
 
