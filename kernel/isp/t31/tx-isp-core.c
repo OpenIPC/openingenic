@@ -339,6 +339,7 @@ void tx_isp_disable_irq(struct tx_isp_subdev *sd)
 	if (irqdev->disable_irq)
 		irqdev->disable_irq(irqdev);
 	private_spin_unlock_irqrestore(&irqdev->slock, flags);
+	synchronize_irq(irqdev->irq);	/* the thread may still run; was waited for under the lock */
 }
 
 /* the interrupt */

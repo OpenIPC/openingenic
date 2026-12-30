@@ -12,7 +12,11 @@ static void tx_isp_disable_irq(struct tx_isp_irq_device *irq_dev)
 {
 	/*unsigned long flags = 0;*/
 	/*private_spin_lock_irqsave(&irq_dev->slock, flags);*/
-	private_disable_irq(irq_dev->irq);
+	/* some callers hold a spinlock, where disable_irq() must not wait: they wait after it */
+	if (irqs_disabled())
+		disable_irq_nosync(irq_dev->irq);
+	else
+		private_disable_irq(irq_dev->irq);
 	/*private_spin_unlock_irqrestore(&irq_dev->slock, flags);*/
 }
 

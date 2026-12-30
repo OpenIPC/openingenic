@@ -235,6 +235,7 @@ static void ivdc_disable_irq(struct tx_isp_subdev *sd)
 	if (sd->irqdev.disable_irq)
 		sd->irqdev.disable_irq(&sd->irqdev);
 	private_spin_unlock_irqrestore(&ivdc->slock, flags);
+	synchronize_irq(sd->irqdev.irq);	/* the thread may still run; was waited for under the lock */
 }
 
 static irqreturn_t ivdc_core_interrupt_service_routine(struct tx_isp_subdev *sd, u32 status, bool *handled)

@@ -57,14 +57,18 @@ static void tx_vic_disable_irq(struct tx_isp_vic_device *vsd)
 {
 	struct tx_isp_irq_device *irq_dev = &vsd->sd.irqdev;
 	unsigned long flags = 0;
+	bool off = false;
 
 	private_spin_lock_irqsave(&vsd->slock, flags);
 	if (vsd->irq_state) {
 		vsd->irq_state = 0;
+		off = true;
 		if (irq_dev->disable_irq)
 			irq_dev->disable_irq(irq_dev);
 	}
 	private_spin_unlock_irqrestore(&vsd->slock, flags);
+	if (off)
+		synchronize_irq(irq_dev->irq);	/* the thread may still run; was waited for under the lock */
 }
 
 static unsigned int vic_csi_fmt_bits(enum tx_sensor_csi_fmt fmt)
