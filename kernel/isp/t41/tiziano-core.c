@@ -890,9 +890,13 @@ int tisp_resume_all(int dev)
 
 static int tisp_channel_enable(int channel, int enable)
 {
+	/* the scalers' memory was used without a start, and after the stop */
+	if (!tisp_state_lock(TISP_MAIN))
+		return -EINVAL;
 	mscaler.ch[channel].enable = enable;
 	msca[channel].enable = enable;
 	tisp_msca_chx_cfg_load(TISP_MAIN, channel, &msca[channel]);
+	tisp_state_unlock();
 
 	return 0;
 }

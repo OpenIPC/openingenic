@@ -392,13 +392,18 @@ static struct vic_dma_chan *vic_pad_to_dma(struct tx_isp_vic_device *vsd, struct
 	return &vsd->dma[1];
 }
 
-/* a bank for the oldest buffer; both lists have one */
-static struct vic_pipo_buffer *vic_dma_fill_bank(struct vic_dma_chan *dma)
+/*
+ * A bank for the oldest buffer; both lists have one. The original's interrupt
+ * kept the chroma address of the bank's last buffer.
+ */
+static struct vic_pipo_buffer *vic_dma_fill_bank(struct tx_isp_vic_device *vsd, struct vic_dma_chan *dma)
 {
+	const struct tisp_mbus_framefmt *mbus = &vsd->vin[0].mbus;
 	struct vic_pipo_buffer *next = pop_buffer_fifo(&dma->queue_head);
 	struct vic_pipo_buffer *bank = pop_buffer_fifo(&dma->free_head);
 
 	bank->addr = next->addr;
+	bank->uv_addr = bank->addr + ALIGN(mbus->height, 16) * mbus->width;
 	return bank;
 }
 
@@ -441,31 +446,48 @@ static int vic_frame_channel_get_fmt(void *handle, void *data)
 	return 0;
 }
 
+/* no buffers, and all banks free, in the order that the DMA takes them after a reset */
+static void vic_dma_empty(struct tx_isp_vic_device *vsd, struct vic_dma_chan *dma)
+{
+	struct vic_pipo_buffer *bank = vsd->dma_buf[dma->index];
+	int i;
+
+	INIT_LIST_HEAD(&dma->queue_head);
+	INIT_LIST_HEAD(&dma->busy_head);
+	INIT_LIST_HEAD(&dma->free_head);
+	for (i = 0; i < VIC_DMA_BANKS; i++) {
+		bank[i].bank_id = i;
+		list_add_tail(&bank[i].entry, &dma->free_head);
+	}
+}
+
 static int vic_frame_channel_set_fmt(void *handle, void *data)
 {
 	struct tx_isp_vic_device *vsd = dump_vsd;
 	struct tx_isp_subdev_pad *pad = handle;
 	struct frame_image_format *fmt = data;
 	struct vic_dma_chan *dma;
+	unsigned long flags = 0;
 	int i;
 
 	if (IS_ERR_OR_NULL(vsd))
 		return -EINVAL;
 
 	dma = vic_pad_to_dma(vsd, pad);
-	dma->pixelformat = fmt->pix.pixelformat;
-	INIT_LIST_HEAD(&dma->queue_head);
-	INIT_LIST_HEAD(&dma->busy_head);
-	dma->pad = pad;
-	INIT_LIST_HEAD(&dma->free_head);
-	private_spin_lock_init(&dma->slock);
-	for (i = 0; i < VIC_DMA_BANKS; i++) {
-		vsd->dma_buf[dma->index][i].bank_id = i;
-		list_add_tail(&vsd->dma_buf[dma->index][i].entry, &dma->free_head);
-		vic_dma_set_bank(vsd, dma, i, 0, 0);
+	private_spin_lock_irqsave(&dma->slock, flags);
+	/* the original lost the queued buffers, and set the running DMA's addresses to 0 */
+	if (dma->stream) {
+		private_spin_unlock_irqrestore(&dma->slock, flags);
+		return -EBUSY;
 	}
+	dma->pixelformat = fmt->pix.pixelformat;
+	dma->pad = pad;
+	vic_dma_empty(vsd, dma);
+	for (i = 0; i < VIC_DMA_BANKS; i++)
+		vic_dma_set_bank(vsd, dma, i, 0, 0);
 	vic_writel(vsd, VIC_WDR_CTRL1,
 		   vic_dma_route(vic_readl(vsd, VIC_WDR_CTRL1), dma->index, dma->vc_index));
+	private_spin_unlock_irqrestore(&dma->slock, flags);
 	return 0;
 }
 
@@ -475,7 +497,7 @@ static int vic_frame_channel_streamon(void *handle)
 	bool used[4] = { false };
 	unsigned int fmt, stride, route;
 	struct vic_dma_chan *dma;
-	unsigned long flags = 0;
+	unsigned long flags = 0, dma_flags = 0;
 	int i;
 
 	if (IS_ERR_OR_NULL(vsd))
@@ -501,10 +523,13 @@ static int vic_frame_channel_streamon(void *handle)
 		ISP_ERROR("[error] [ %s:%d ] not support this format\n", __func__, __LINE__);
 		return -1;
 	}
-	if (dma->stream)
-		return 0;
 
 	private_spin_lock_irqsave(&dma->slock, flags);
+	if (dma->stream) {
+		private_spin_unlock_irqrestore(&dma->slock, flags);
+		return 0;
+	}
+	private_spin_lock_irqsave(&vsd->slock, dma_flags);
 	vic_writel(vsd, VIC_DMA_RESET, 1);
 	vic_writel(vsd, VIC_DMA_RESOLUTION, vic_resolution(vsd, 0));
 	vic_writel(vsd, VIC_DMA_Y_STRID, stride);
@@ -525,6 +550,7 @@ static int vic_frame_channel_streamon(void *handle)
 		dma->busy_count = -1;	/* as it always was, see vic_dma_chan_irq() */
 	}
 	dma->stream = 1;
+	private_spin_unlock_irqrestore(&vsd->slock, dma_flags);
 	private_spin_unlock_irqrestore(&dma->slock, flags);
 	return 0;
 }
@@ -532,11 +558,19 @@ static int vic_frame_channel_streamon(void *handle)
 static int vic_frame_channel_streamoff(void *handle)
 {
 	struct tx_isp_vic_device *vsd = dump_vsd;
+	struct vic_dma_chan *dma;
+	unsigned long flags = 0, dma_flags = 0;
 
 	if (IS_ERR_OR_NULL(vsd))
 		return -EINVAL;
+	dma = vic_pad_to_dma(vsd, handle);
+	private_spin_lock_irqsave(&dma->slock, flags);
+	private_spin_lock_irqsave(&vsd->slock, dma_flags);
+	/* oddity: this stops the other DMA channel, too */
 	vic_writel(vsd, VIC_DMA_CTRL, 0);
-	vic_pad_to_dma(vsd, handle)->stream = 0;
+	dma->stream = 0;
+	private_spin_unlock_irqrestore(&vsd->slock, dma_flags);
+	private_spin_unlock_irqrestore(&dma->slock, flags);
 	return 0;
 }
 
@@ -544,7 +578,6 @@ static int vic_frame_channel_qbuf(void *handle, void *data)
 {
 	struct tx_isp_vic_device *vsd = dump_vsd;
 	struct vic_pipo_buffer *buf = data, *bank;
-	struct tisp_mbus_framefmt *mbus;
 	struct vic_dma_chan *dma;
 	unsigned long flags = 0;
 
@@ -552,7 +585,6 @@ static int vic_frame_channel_qbuf(void *handle, void *data)
 		return -EINVAL;
 
 	dma = vic_pad_to_dma(vsd, handle);
-	mbus = &vsd->vin[0].mbus;
 
 	private_spin_lock_irqsave(&dma->slock, flags);
 	list_add_tail(&buf->entry, &dma->queue_head);
@@ -561,8 +593,7 @@ static int vic_frame_channel_qbuf(void *handle, void *data)
 	} else if (list_empty(&dma->queue_head)) {
 		ISP_INFO("qbuffer null\n");
 	} else {
-		bank = vic_dma_fill_bank(dma);
-		bank->uv_addr = bank->addr + ALIGN(mbus->height, 16) * mbus->width;
+		bank = vic_dma_fill_bank(vsd, dma);
 		vic_dma_set_bank(vsd, dma, bank->bank_id, bank->addr, bank->uv_addr);
 		if (dma->streamon)
 			vic_writel(vsd, VIC_DMA_BUF_ADD, 1);
@@ -579,6 +610,29 @@ static int vic_frame_channel_reqbufs(void *handle, void *data)
 	return 0;
 }
 
+/*
+ * The DMA forgets its buffers, as at the start of a stream; with dma->slock.
+ * Control and reset are for both channels: not while the other one streams, or
+ * "snapraw" has the DMA.
+ */
+static void vic_dma_stop(struct tx_isp_vic_device *vsd, struct vic_dma_chan *dma)
+{
+	unsigned long flags = 0;
+	int i;
+
+	private_spin_lock_irqsave(&vsd->slock, flags);
+	dma->stream = 0;
+	for (i = 0; i < VIC_DMA_CHANS; i++)
+		if (vsd->dma[i].stream)
+			break;
+	if (i == VIC_DMA_CHANS && !ACCESS_ONCE(vic_mdma_bypass_onoff)) {
+		vic_writel(vsd, VIC_DMA_CTRL, 0);
+		vic_writel(vsd, VIC_DMA_RESET, 1);
+	}
+	private_spin_unlock_irqrestore(&vsd->slock, flags);
+}
+
+/* The channel's buffers may be freed or queued again after this. It can sleep. */
 static int vic_frame_channel_freebufs(void *handle, void *data)
 {
 	struct tx_isp_vic_device *vsd = dump_vsd;
@@ -593,10 +647,22 @@ static int vic_frame_channel_freebufs(void *handle, void *data)
 		return -EINVAL;
 
 	private_spin_lock_irqsave(&dma->slock, flags);
-	while (pop_buffer_fifo(&dma->queue_head))
-		;
+	/* the interrupt on the other CPU may have buffers in its hands */
+	while (vsd->giving[dma - vsd->dma]) {
+		private_spin_unlock_irqrestore(&dma->slock, flags);
+		private_msleep(1);
+		private_spin_lock_irqsave(&dma->slock, flags);
+	}
+	/* it is off already, unless frames were missing; the original let it run */
+	if (dma->stream || !list_empty(&dma->busy_head))
+		vic_dma_stop(vsd, dma);
+	/*
+	 * The original left the unfinished banks on busy_head, and the others in
+	 * the order they were done. The next stream resets the DMA, which then
+	 * begins with bank 0: without a new format it wrote to cancelled buffers.
+	 */
+	vic_dma_empty(vsd, dma);
 	dma->busy_count = 0;
-	dma->stream = 0;
 	private_spin_unlock_irqrestore(&dma->slock, flags);
 	return 0;
 }
@@ -611,67 +677,85 @@ static const struct tx_isp_internal_input vic_dma_input = {
 	.freebufs = vic_frame_channel_freebufs,
 };
 
-/* hand the oldest bank's buffer back to the frame channel */
-static struct vic_pipo_buffer *vic_dma_bank_done(struct vic_dma_chan *dma)
+/* the oldest bank is done: it is free again, *@done keeps what it carried */
+static bool vic_dma_bank_done(struct vic_dma_chan *dma, struct vic_pipo_buffer *done)
 {
 	struct vic_pipo_buffer *bank = pop_buffer_fifo(&dma->busy_head);
 
 	if (!bank)
-		return NULL;
+		return false;
 	dma->busy_count--;
-	return bank;
-}
-
-static void vic_dma_bank_release(struct vic_dma_chan *dma, struct vic_pipo_buffer *bank)
-{
-	tx_isp_send_event_to_remote(dma->pad, TX_ISP_EVENT_FRAME_CHAN_DQUEUE_BUFFER, bank);
+	*done = *bank;
 	list_add_tail(&bank->entry, &dma->free_head);
+	return true;
 }
 
+/*
+ * dma->slock guards the channel's lists, count and bank registers against the
+ * other CPU's calls. It is not held while the frame channel gets its buffers:
+ * that takes its own lock, and the two are never held together. Every bank is
+ * on a list whenever the lock is free, so the calls find all of them; the copies
+ * in the interrupt's hands are counted in giving, which freebufs waits for.
+ * vsd->slock, for what both channels use, is taken inside dma->slock.
+ */
 static void vic_dma_chan_irq(struct tx_isp_vic_device *vsd, struct vic_dma_chan *dma, int ch)
 {
-	struct vic_pipo_buffer *bank;
+	struct vic_pipo_buffer done[VIC_DMA_BANKS], *bank;
+	unsigned long flags = 0;
 	unsigned int addr;
-	int i, num;
+	bool lost = false;
+	int i, num, count = 0;
 
+	private_spin_lock_irqsave(&dma->slock, flags);
 	if (!dma->stream)
-		return;
+		goto unlock;
 
 	addr = vic_readl(vsd, dma->index ? VIC_DMA_CH1_DONE_ADDR : VIC_DMA_DONE_ADDR);
-	bank = vic_dma_bank_done(dma);
-	if (!bank) {
+	if (!vic_dma_bank_done(dma, &done[0])) {
 		ISP_INFO("busy_buf null; busy_buf_count= %d\n", dma->busy_count);
-		return;
+		goto unlock;
 	}
-	vic_dma_bank_release(dma, bank);
+	count = 1;
 
 	/* if interrupts were lost, catch up to the bank that is done */
 	num = dma->busy_count;
-	for (i = 0; !bank || bank->addr != addr; i++) {
-		/* the count can be below 0, see streamon: the list's end is one then too */
-		if (i == num || (num < 0 && list_empty(&dma->busy_head))) {
-			ISP_ERROR("[%s,%d] ; vic dma addrrss error, ch:%d !!!\n", __func__, __LINE__, ch);
-			ISP_ERROR("VIC_ADDR_DMA_CONFIGURE(0) : 0x%x\n", vic_readl(vsd, VIC_DMA_CTRL));
-			return;
+	for (i = 0; done[count - 1].addr != addr; i++) {
+		/* the count can differ from the list's length, see streamon */
+		if (i == num || list_empty(&dma->busy_head)) {
+			lost = true;
+			break;
 		}
-		bank = vic_dma_bank_done(dma);
-		if (!bank) {
+		vic_dma_bank_done(dma, &done[count++]);
+	}
+	vsd->giving[ch]++;
+	private_spin_unlock_irqrestore(&dma->slock, flags);
+
+	for (i = 0; i < count; i++) {
+		if (i)
+			ISP_WARNING("[%s %d]; bank_addr:0x%x; buf_addr:0x%x\n", __func__, __LINE__,
+				    addr, done[i].addr);
+		tx_isp_send_event_to_remote(dma->pad, TX_ISP_EVENT_FRAME_CHAN_DQUEUE_BUFFER, &done[i]);
+	}
+	if (lost) {
+		for (i = count - 1; i < num; i++)	/* the count says more than there are */
 			ISP_WARNING("[%s %d], i=%d ;num = %d;busy_buf_count %d\n",
 				    __func__, __LINE__, i, num, dma->busy_count);
-			continue;
-		}
-		ISP_WARNING("[%s %d]; bank_addr:0x%x; buf_addr:0x%x\n", __func__, __LINE__, addr, bank->addr);
-		vic_dma_bank_release(dma, bank);
+		ISP_ERROR("[%s,%d] ; vic dma addrrss error, ch:%d !!!\n", __func__, __LINE__, ch);
+		ISP_ERROR("VIC_ADDR_DMA_CONFIGURE(0) : 0x%x\n", vic_readl(vsd, VIC_DMA_CTRL));
 	}
 
-	if (!list_empty(&dma->free_head) && !list_empty(&dma->queue_head)) {
-		bank = vic_dma_fill_bank(dma);
+	/* the lists as they are now: buffers may have come, the stream may be off */
+	private_spin_lock_irqsave(&dma->slock, flags);
+	if (!lost && !list_empty(&dma->free_head) && !list_empty(&dma->queue_head)) {
+		bank = vic_dma_fill_bank(vsd, dma);
 		list_add_tail(&bank->entry, &dma->busy_head);
 		dma->busy_count++;
-		/* the chroma address is the bank's own: right as long as a buffer keeps to its bank */
 		vic_dma_set_bank(vsd, dma, bank->bank_id, bank->addr, bank->uv_addr);
 		vic_writel(vsd, VIC_DMA_BUF_ADD, 1);
 	}
+	vsd->giving[ch]--;
+unlock:
+	private_spin_unlock_irqrestore(&dma->slock, flags);
 }
 
 /* "snapraw": the frames to go and the bank the DMA writes, by channel */
@@ -894,6 +978,8 @@ static int vic_core_ops_init(struct tx_isp_subdev *sd, struct tx_isp_initarg *in
 		ISP_ERROR("The parameter is invalid!\n");
 		return -EINVAL;
 	}
+	if ((unsigned int)init->vinum >= VICNUM)	/* was not checked */
+		return -EINVAL;
 	vsd = tx_isp_get_subdevdata(sd);
 	vsd->state[init->vinum] = init->enable ? TX_ISP_MODULE_INIT : TX_ISP_MODULE_DEINIT;
 	return 0;
@@ -968,7 +1054,7 @@ static int vic_core_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *in
 	int *state;
 	int ret = 0;
 
-	if (!vsd)
+	if (!vsd || (unsigned int)init->vinum >= VICNUM)	/* the number was not checked */
 		return -EINVAL;
 
 	state = &vsd->state[init->vinum];
@@ -1209,9 +1295,9 @@ static int vic_snapraw(struct tx_isp_vic_device *vsd, struct seq_file *m, unsign
 		       unsigned int num, int *result)
 {
 	struct tisp_mbus_framefmt *mbus = &vsd->vin[0].mbus;
-	struct tx_isp_sensor_attribute *attr = vsd->vin[0].attr;
+	struct tx_isp_sensor_attribute *attr;
 	unsigned int size, stride, total, i;
-	bool yuv, dol;
+	bool yuv, linear, dol;
 	int pass;
 
 	if (vinum >= VICNUM) {
@@ -1219,16 +1305,24 @@ static int vic_snapraw(struct tx_isp_vic_device *vsd, struct seq_file *m, unsign
 		*result = -1;
 		return 1;
 	}
+	/* the sensor may go away while the frames are saved */
+	tx_isp_stream_lock();
+	attr = vsd->vin[0].attr;
 	if (IS_ERR_OR_NULL(attr)) {
+		tx_isp_stream_unlock();
 		private_seq_printf(m, "The sensor is not registered!\n");
 		*result = -EINVAL;
 		return 1;
 	}
 
 	yuv = attr->mipi.mipi_sc.sensor_csi_fmt == TX_SENSOR_YUV422;
+	linear = attr->data_type == TX_SENSOR_DATA_TYPE_LINEAR;
+	/* DOL: the exposures one after the other, the second pass is for the long one */
+	dol = attr->data_type == TX_SENSOR_DATA_TYPE_WDR_DOL;
+	tx_isp_stream_unlock();
 	stride = yuv ? mbus->width * 3 / 2 : mbus->width * 2;
 	size = stride * mbus->height;
-	if (attr->data_type != TX_SENSOR_DATA_TYPE_LINEAR)
+	if (!linear)
 		num <<= 1;
 	total = size * num;
 	ISP_INFO("vinum is %d, width is %d, height is %d, imagesize is %d\n, snap num is %d, buf size is %d",
@@ -1259,12 +1353,10 @@ static int vic_snapraw(struct tx_isp_vic_device *vsd, struct seq_file *m, unsign
 	if (vsd->snap_paddr)
 		dma_sync_single_for_device(NULL, vsd->snap_paddr, size * num, DMA_FROM_DEVICE);
 
-	/* DOL: the exposures one after the other, the second pass is for the long one */
-	dol = attr->data_type == TX_SENSOR_DATA_TYPE_WDR_DOL;
 	for (pass = vsd->snap_paddr ? (dol ? 1 : 0) : -1; pass >= 0; pass--) {
 		if (dol)
 			vic_writel(vsd, VIC_WDR_CTRL1, pass ? 0x4440 : 0x4441);
-		vic_mdma_enable(vsd, 0, !yuv && attr->data_type != TX_SENSOR_DATA_TYPE_LINEAR,
+		vic_mdma_enable(vsd, 0, !yuv && !linear,
 				num, vsd->snap_paddr, yuv ? VIC_DMA_FMT_NV12 : 0);
 		/* what there is after this time is saved, whole or not */
 		if (!private_wait_for_completion_timeout(&vsd->snap_comp, 20))
@@ -1433,8 +1525,10 @@ static int tx_isp_vic_probe(struct platform_device *pdev)
 		vsd->state[i] = TX_ISP_MODULE_SLAKE;
 		vsd->vinum[i] = 4;
 	}
-	for (i = 0; i < VIC_DMA_CHANS; i++)
+	for (i = 0; i < VIC_DMA_CHANS; i++) {
+		private_spin_lock_init(&vsd->dma[i].slock);
 		vsd->input[i] = vic_dma_input;
+	}
 
 	sd = &vsd->sd;
 	if (tx_isp_subdev_init(pdev, sd, &vic_subdev_ops)) {

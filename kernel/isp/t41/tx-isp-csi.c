@@ -441,8 +441,10 @@ static ssize_t isp_csi_cmd_set(struct file *file, const char __user *buffer, siz
 		ret = -EFAULT;
 	} else if (!strncmp(buf, "reset", 5)) {
 		printk("mipi reset start ...\n");
+		tx_isp_stream_lock();
 		csi_set_state(csd, 0, TX_ISP_MODULE_INIT);
 		csi_phy_start(csd, 0);
+		tx_isp_stream_unlock();
 		printk("mipi reset end ...\n");
 	}
 	if (buf != csi_cmd_buf)

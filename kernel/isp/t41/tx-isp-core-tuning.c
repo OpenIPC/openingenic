@@ -105,8 +105,8 @@ struct tuning_raw_row {
 /* for isp_frame_done_wait(): of the first sensor, and of a second one */
 DECLARE_WAIT_QUEUE_HEAD(frame_done_wq);
 DECLARE_WAIT_QUEUE_HEAD(frame_done_wq_sec);
-int frame_done_cond;
-int frame_done_cond_sec;
+volatile int frame_done_cond;
+volatile int frame_done_cond_sec;
 u64 frame_done_cnt[2];
 
 static struct tx_isp_core_device *tuning_to_core(struct isp_core_tuning_driver *tuning)
@@ -189,7 +189,9 @@ static int isp_fps_set(int vinum, struct isp_core_tuning_driver *tuning, unsigne
 
 	if (fps == tuning_to_core(tuning)->vin[vinum].fps)
 		return 0;
+	tx_isp_stream_lock();
 	ret = tx_isp_call_subdev_notify(tuning->parent, TX_ISP_EVENT_SENSOR_FPS, &value);
+	tx_isp_stream_unlock();
 	if (ret) {
 		ISP_WARNING("Failed to set sensor fps=%u, ret=%d\n", fps, ret);
 		return ret;
@@ -432,13 +434,15 @@ static int tx_isp_core_ops_s_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 
 static void isp_sensor_get(struct tx_isp_video_in *vin, struct tuning_sensor *sensor)
 {
-	if (!vin->attr)
-		return;
-	sensor->total_width = vin->attr->total_width;
-	sensor->total_height = vin->attr->total_height;
-	sensor->fps = vin->fps;
-	sensor->width = vin->vi_max_width;
-	sensor->height = vin->vi_max_height;
+	tx_isp_stream_lock();
+	if (vin->attr) {
+		sensor->total_width = vin->attr->total_width;
+		sensor->total_height = vin->attr->total_height;
+		sensor->fps = vin->fps;
+		sensor->width = vin->vi_max_width;
+		sensor->height = vin->vi_max_height;
+	}
+	tx_isp_stream_unlock();
 }
 
 static void isp_hvflip_get(int vinum, struct isp_core_tuning_driver *tuning, struct tuning_hvflip *mode)

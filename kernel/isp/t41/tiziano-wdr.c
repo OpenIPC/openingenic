@@ -1215,6 +1215,8 @@ int tisp_wdr_param_array_get(int dev, void *buf, u32 *size)
 {
 	const struct wdr_state *s = wdr_dev[dev].state;
 
+	if (!s)		/* started without WDR; was not checked */
+		return -EINVAL;
 	memcpy(buf, s->param, sizeof(*s->param));
 	memcpy(buf + sizeof(*s->param), &s->res, sizeof(s->res));
 	*size = sizeof(*s->param) + sizeof(s->res);
@@ -1223,6 +1225,8 @@ int tisp_wdr_param_array_get(int dev, void *buf, u32 *size)
 
 int tisp_wdr_param_array_set(int dev, const void *buf)
 {
+	if (!wdr_dev[dev].state)
+		return -EINVAL;
 	memcpy(wdr_dev[dev].state->param, buf, sizeof(struct wdr_params));
 	tisp_wdr_params_hard_refresh(dev);
 	return tisp_wdr_direct_reg_refresh(dev);

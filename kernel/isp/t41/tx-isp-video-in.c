@@ -631,15 +631,20 @@ static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer,
 	ssize_t ret = count;
 	char *buf, *p;
 
+	/* the sensor may be stopped and released meanwhile */
+	tx_isp_stream_lock();
 	if (IS_ERR_OR_NULL(vi) || IS_ERR_OR_NULL(vi->active[0])) {
+		tx_isp_stream_unlock();
 		private_seq_printf(m ,"don't have active sensor, please set sensor firstly!\n");
 		return 0;
 	}
 	sensor = vi->active[0];
 
 	buf = private_kmalloc(count + 1, GFP_KERNEL);
-	if (!buf)
+	if (!buf) {
+		tx_isp_stream_unlock();
 		return -ENOMEM;
+	}
 	memset(buf, 0, count + 1);
 	if (copy_from_user(buf, buffer, count)) {
 		ret = -EFAULT;
@@ -670,6 +675,7 @@ static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer,
 			sprintf(video_input_cmd_buf, "reg:0x%x, value:null, state:%s %s", reg, "write", "failed");
 	}
 out:
+	tx_isp_stream_unlock();
 	private_kfree(buf);
 	return ret;
 }

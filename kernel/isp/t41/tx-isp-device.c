@@ -131,6 +131,19 @@ struct vicdonecb_wait_attr globe_wait_attr;
 
 static struct tx_isp_device* globe_ispdev = NULL;
 
+/* two stops at once ended the same thread twice; a sensor went away in use */
+static DEFINE_MUTEX(stream_mlock);
+
+void tx_isp_stream_lock(void)
+{
+	private_mutex_lock(&stream_mlock);
+}
+
+void tx_isp_stream_unlock(void)
+{
+	private_mutex_unlock(&stream_mlock);
+}
+
 /* bits of the reset register: the request, the acknowledge below, the reset above */
 static int private_cpm_reset(unsigned int addr, unsigned int bit)
 {
@@ -1065,6 +1078,7 @@ static int tx_isp_get_ae_algo_handle(struct tx_isp_module *module, unsigned long
 
 	private_wait_for_completion_interruptible(&ae_algo_comp[vinum]);
 
+	tx_isp_stream_lock();
 	private_mutex_lock(&algo_mlock);
 	info = ae_info_mine[vinum];
 	if (!info || !core || !core->vin[vinum].attr) {
@@ -1090,6 +1104,7 @@ static int tx_isp_get_ae_algo_handle(struct tx_isp_module *module, unsigned long
 	}
 exit:
 	private_mutex_unlock(&algo_mlock);
+	tx_isp_stream_unlock();
 	return ret;
 }
 
@@ -1282,7 +1297,7 @@ static int tx_isp_start_night_mode(struct tx_isp_module *module, unsigned long a
 	return 0;
 }
 
-static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long tx_isp_do_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	struct miscdevice *dev = filp->private_data;
 	struct tx_isp_module *module = miscdev_to_module(dev);
@@ -1366,6 +1381,20 @@ static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned 
 	}
 }
 
+static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	/* these wait for the ISP; the first takes the lock after that */
+	bool waits = cmd == TISP_VIDIOC_GET_AE_ALGO_HANDLE || cmd == TISP_VIDIOC_GET_VIC_DONE_CB;
+	long ret;
+
+	if (waits)
+		return tx_isp_do_ioctl(filp, cmd, arg);
+	tx_isp_stream_lock();
+	ret = tx_isp_do_ioctl(filp, cmd, arg);
+	tx_isp_stream_unlock();
+	return ret;
+}
+
 static int tx_isp_open(struct inode *inode, struct file *file)
 {
 	struct miscdevice *dev = file->private_data;
@@ -1415,6 +1444,7 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 	if(--ispdev->refcnt)
 		goto exit;
 
+	tx_isp_stream_lock();
 	for(index = 0; index < TX_ISP_ENTITY_ENUM_MAX_DEPTH; index++){
 		submod = module->submods[index];
 		if(submod){
@@ -1430,6 +1460,7 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 		for(index = 0; index < ARRAY_SIZE(configs); index++)
 			tx_isp_video_link_destroy(module, index);
 	}
+	tx_isp_stream_unlock();
 
 exit:
 	private_mutex_unlock(&ispdev->mlock);
@@ -1438,9 +1469,11 @@ exit:
 
 int tx_isp_send_event_to_remote(struct tx_isp_subdev_pad *pad, unsigned int cmd, void *data)
 {
+	/* read once: the link may be taken away meanwhile */
+	struct tx_isp_subdev_pad *sink = pad ? ACCESS_ONCE(pad->link.sink) : NULL;
 	int ret = 0;
-	if(pad && pad->link.sink && pad->link.sink->event)
-		ret = pad->link.sink->event(pad->link.sink, cmd, data);
+	if(sink && sink->event)
+		ret = sink->event(sink, cmd, data);
 	else
 		ret = -ENOIOCTLCMD;
 	return ret;

@@ -746,7 +746,7 @@ static int ispcore_frame_channel_streamon(void *handle)
 	struct tx_isp_subdev_pad *pad = handle;
 	struct isp_core_output_channel *chan = pad->priv;
 	unsigned long flags = 0;
-	int i;
+	int i, ret;
 
 	if (pad->state != TX_ISP_PADSTATE_LINKED || !chan)
 		return 0;
@@ -761,8 +761,14 @@ static int ispcore_frame_channel_streamon(void *handle)
 	private_spin_unlock_irqrestore(&chan->slock, flags);
 
 	/* this allocates memory, and was done with the lock held */
-	if (chan->index < ISP_MAX_OUTPUT_VIDEOS)
-		tisp_channel_main_start(chan->channel);
+	if (chan->index < ISP_MAX_OUTPUT_VIDEOS) {
+		ret = tisp_channel_main_start(chan->channel);
+		if (ret) {		/* the ISP is off */
+			chan->state = TX_ISP_MODULE_INIT;
+			pad->state = TX_ISP_PADSTATE_LINKED;
+			return ret;
+		}
+	}
 	if (direct_mode && chan->index == ISP_FR_VIDEO_CHANNEL)
 		for (i = 0; i < chan->num_bufs; i++)
 			tisp_msca_addr_fifo_write(chan->channel, DIRECT_Y_ADDR, DIRECT_UV_ADDR);
@@ -1723,10 +1729,13 @@ static int isp_info_show(struct seq_file *m, struct tx_isp_core_device *core)
 	const unsigned int *cnt = staticIntpCont;
 
 	private_seq_printf(m, "****************** ISP( %d ) INFO **********************\n", TISP_MAIN);
+	/* the sensor's memory is there until the stop */
+	tx_isp_stream_lock();
 	if (core->state[TISP_MAIN] < TX_ISP_MODULE_RUNNING)
 		private_seq_printf(m, "This ISP( %d ) Don't Wrok\n", TISP_MAIN);
 	else
 		isp_dev_info_show(m, core);
+	tx_isp_stream_unlock();
 	private_seq_printf(m, "debug : %d,%d,%d ,%d,%d,%d,%d,%d,%d,%d\n", isp_ch0_frm_done[0],
 			   isp_ch0_frm_done[1], isp_ch0_frm_done[2], isp_ir_frm_done, isp_err, 0, 0,
 			   isp_err3, isp_overflow, isp_breakfrm);

@@ -183,7 +183,7 @@ struct tx_isp_vic_device {
 	int state[VICNUM];
 	unsigned int mux;			/* VIC_INPUT_MUX without the input's bit */
 	void *pdata;
-	spinlock_t slock;
+	spinlock_t slock;			/* the DMA registers that the channels share */
 	struct mutex mlock;
 	int irq_state;
 
@@ -199,7 +199,7 @@ struct tx_isp_vic_device {
 	unsigned int frame_done_ch2;
 	unsigned int frame_done_ch3;
 	unsigned int dma_done[VIC_DMA_CHANS];
-	int reserved1[2];
+	int giving[VIC_DMA_CHANS];		/* interrupts that hand back buffers, with dma[].slock */
 	unsigned int err_sum;
 
 	struct vic_pipo_buffer dma_buf[VIC_DMA_CHANS][VIC_DMA_BANKS];
@@ -209,6 +209,8 @@ struct tx_isp_vic_device {
 
 void tx_vic_enable_irq(int vic);
 void tx_vic_disable_irq(int vic);
+
+extern int vic_mdma_bypass_onoff;	/* "snapraw" has the DMA */
 
 /* set by the core's "wait for the VIC's frame done" */
 extern struct vicdonecb_wait_attr globe_wait_attr;

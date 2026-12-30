@@ -647,6 +647,10 @@ int tisp_mdns_addr_alloc(int dev, void **vaddr, unsigned int *paddr)
 
 	private_mutex_lock(&mdns_buf_lock[dev]);
 	buf = mdns_buf(dev, &addr);
+	if (tisp_state_lock(dev))
+		tisp_state_unlock();
+	else
+		buf = NULL;	/* the register keeps the address of memory that is given back */
 	tisp_g_module_control(dev, &bypass);
 	if (!buf) {
 		ISP_WARNING("[%s %d] Allocation failed. The MDNS module is not enabled !!!\n",
@@ -664,7 +668,14 @@ int tisp_mdns_addr_alloc(int dev, void **vaddr, unsigned int *paddr)
 	}
 
 	tisp_s_module_control(dev, bypass | TOP_BYPASS_MDNS);
+	if (!tisp_state_lock(dev)) {	/* stopped meanwhile */
+		*vaddr = NULL;
+		*paddr = 0;
+		ret = -ENXIO;
+		goto unlock;
+	}
 	*buf = MDNS_BUF_MARK;
+	tisp_state_unlock();
 	*paddr = addr + MDNS_BUF_HEAD;
 	*vaddr = (u8 *)buf + MDNS_BUF_HEAD;
 	fps = tisp_par_info.sensor[dev].fps;
@@ -688,10 +699,13 @@ void tisp_mdns_addr_free(int dev)
 			__func__, __LINE__);
 		goto unlock;
 	}
+	if (!tisp_state_lock(dev))	/* stopped, the memory may be somebody else's */
+		goto unlock;
 	if (*buf != MDNS_BUF_MARK)
 		ISP_INFO("[%s %d] Free failed. MDNS is turned on and the data has been changed !!!\n",
 			__func__, __LINE__);
 	*buf = 0;
+	tisp_state_unlock();
 	tisp_s_module_control(dev, bypass & ~TOP_BYPASS_MDNS);
 unlock:
 	private_mutex_unlock(&mdns_buf_lock[dev]);

@@ -662,9 +662,18 @@ static void awb_weigh_by_mesh(const struct awb_detect *d)
 
 			/*
 			 * Outside is only possible if the positions are not in
-			 * order. The original counted these cells, too, outside
-			 * of the arrays.
+			 * order. With R/G outside the original counts the zone
+			 * in the last column of the row before; for the first
+			 * row, and with B/G outside, that is far outside of the
+			 * arrays, and left out here.
 			 */
+			if (!ir && ib > 1) {
+				int b = min(ib, AWB_CELLS) - 2;
+
+				s->cells[b][AWB_CELLS - 1]++;
+				s->cell_rg[b][AWB_CELLS - 1] += rg;
+				s->cell_bg[b][AWB_CELLS - 1] += bg;
+			}
 			if (ir && ib) {
 				int r = min(ir, AWB_CELLS) - 1, b = min(ib, AWB_CELLS) - 1;
 
