@@ -1239,6 +1239,9 @@ int tisp_s_scaler_level_control(u8 channel, int method, u8 level)
 
 	if (msca_ch_en == 0xffffffff)
 		msca_ch_en = 0;
+	/* was not checked: the registers of another block */
+	if (channel >= TISP_CHANNEL_NUM)
+		return isp_printf(ISP_ERROR_LEVEL, "Chan%d is not Enable!!!\n", channel);
 	hi0 = (system_reg_read(reg) >> 11) & 0x7ff;
 	lo0 = system_reg_read(reg) & 0x7ff;
 	hi1 = (system_reg_read(reg + 4) >> 11) & 0x7ff;
