@@ -417,6 +417,12 @@ void tisp_msca_scaling_algorithm(int dev)
 	system_reg_write(MSCA_CH_ENABLE, enable);
 }
 
+/* Before the first tisp_msca_init() there are not all the pointers. */
+bool tisp_msca_is_ready(void)
+{
+	return mscaHardPar[1] && mscaHardPar[2];
+}
+
 /* the part of the picture that all channels are made of; the whole unless all are on */
 int tisp_msca_write_reg(int dev)
 {

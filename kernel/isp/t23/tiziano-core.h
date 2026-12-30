@@ -337,6 +337,7 @@ typedef int (*tisp_event_cb)(int dev, u64 arg0, u64 arg1, u64 arg2, u64 arg3);
 int tisp_event_init(int dev);
 int tisp_event_exit(int dev);
 int tisp_event_process(int dev);
+bool tisp_event_ready(int dev);
 int tisp_event_push(int dev, struct tisp_event *event);
 int tisp_event_set_cb(int dev, int id, void *cb);
 
@@ -367,6 +368,7 @@ int system_irq_func_set(int dev, int irq, void *func);
 
 int tisp_init(int dev, struct tisp_sensor_info *sensor);
 int tisp_deinit(int dev);
+bool tisp_is_started(void);
 void tisp_deinit_free(void);
 int tisp_fw_process(void);
 void tisp_process_init(void);

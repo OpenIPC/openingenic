@@ -24,7 +24,8 @@ struct tisp_autozoom *tisp_tattr;
 
 int tisp_enable_tuning(void)
 {
-	tisp_tattr = private_vmalloc(sizeof(*tisp_tattr));
+	if (!tisp_tattr)	/* the last one was lost at each open */
+		tisp_tattr = private_vmalloc(sizeof(*tisp_tattr));
 	if (tisp_tattr)		/* could be read before it was written */
 		memset(tisp_tattr, 0, sizeof(*tisp_tattr));
 
@@ -159,13 +160,16 @@ int tisp_switch_bin(struct tisp_bin_switch *bin)
 }
 
 /* One array of the set in use and of both sets that day and night take. */
-static void tparams_set_all(void *cur, const void *data, int size)
+static int tparams_set_all(void *cur, const void *data, int size)
 {
 	u32 offset = (u8 *)cur - (u8 *)&tparams.cur;
 
+	if (!tisp_is_started())		/* the sets are not there: was not checked */
+		return -1;
 	memcpy(cur, data, size);
 	memcpy((u8 *)tparams_day + offset, data, size);
 	memcpy((u8 *)tparams_night + offset, data, size);
+	return 0;
 }
 
 /* ------------------------------- the picture ---------------------------- */
@@ -215,7 +219,8 @@ int tisp_lsc_hvflip(int dev, int width, int height, int flip, int mirror)
 /* fps: numerator << 16 | denominator */
 int tisp_set_fps(int dev, int fps)
 {
-	int ret = sensor_ctrl.set_fps((fps >> 16) / (fps & 0xffff) & 0xff, &sensor_ctrl);
+	int ret = !sensor_ctrl.set_fps ? -1 :	/* before the first tisp_init(): was not checked */
+		sensor_ctrl.set_fps((fps >> 16) / (fps & 0xffff) & 0xff, &sensor_ctrl);
 
 	if (ret < 0) {
 		ISP_ERROR("fps get wrong!\n");
@@ -315,7 +320,8 @@ int tisp_g_rgb_coefft(int dev, u16 *offset)
 
 int tisp_s_Gamma(int dev, const u16 *lut)
 {
-	tparams_set_all(tparams.cur.gamma_rgb_lut_saddr, lut, sizeof(tparams.cur.gamma_rgb_lut_saddr));
+	if (tparams_set_all(tparams.cur.gamma_rgb_lut_saddr, lut, sizeof(tparams.cur.gamma_rgb_lut_saddr)))
+		return -1;
 	tisp_api_gamma_param_set(dev, lut);
 	return 0;
 }
@@ -686,7 +692,8 @@ int tisp_s_aeroi_weight(int dev, const u32 *weight)
 
 	for (i = 0; i < TISP_ZONE_NUM; i++)
 		roui[i] = ZONE_WEIGHT_MAX - weight[i];
-	tparams_set_all(tparams.cur.ae_scene_roi_weight, weight, sizeof(roui));
+	if (tparams_set_all(tparams.cur.ae_scene_roi_weight, weight, sizeof(roui)))
+		return -1;
 	tparams_set_all(tparams.cur.ae_scene_roui_weight, roui, sizeof(roui));
 	tisp_api_ae_roi_weight_set(dev, weight);
 	tisp_api_ae_roui_weight_set(dev, roui);
@@ -710,7 +717,8 @@ int tisp_s_aezone_weight(int dev, const u32 *weight)
 {
 	int size = TISP_ZONE_NUM * sizeof(*weight);
 
-	tparams_set_all(tparams.cur.ae_zone_weight, weight, size);
+	if (tparams_set_all(tparams.cur.ae_zone_weight, weight, size))
+		return -1;
 	tisp_api_ae_zone_weight_set(dev, weight);
 	tisp_ae_trig();
 	return 0;
@@ -805,7 +813,8 @@ int tisp_g_ae_min(int dev, u32 *min)
 {
 	u32 value[2];
 
-	tisp_ae_g_min(dev, value);
+	if (tisp_ae_g_min(dev, value))
+		return -1;
 	min[0] = value[0];
 	min[1] = value[1];
 	return 0;
@@ -886,9 +895,13 @@ void tisp_s_ev_start(int dev, u32 ev)
 	tiziano_ae_s_ev_start(dev, ev);
 }
 
+/*
+ * The program's AE is closed; tisp_ae_algo_init(0) after this turns ours on
+ * again.  The original freed ours' state here, and the next frame wrote through
+ * its NULL pointer: tisp_deinit() does that.
+ */
 void tisp_ae_algo_deinit(int dev)
 {
-	tisp_ae_deinit();
 }
 
 /* ----------------------------------- AWB -------------------------------- */
@@ -984,7 +997,8 @@ int tisp_s_af_weight(int dev, const u32 *weight)
 {
 	int size = TISP_ZONE_NUM * sizeof(*weight);
 
-	tparams_set_all(tparams.cur.af_weight, weight, size);
+	if (tparams_set_all(tparams.cur.af_weight, weight, size))
+		return -1;
 	tisp_api_af_weight_set(dev, weight);
 	return 0;
 }

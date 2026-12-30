@@ -219,7 +219,7 @@ union tuning_arg {
 
 /* for isp_frame_done_wait() */
 DECLARE_WAIT_QUEUE_HEAD(frame_done_wq);
-int frame_done_cond;
+volatile int frame_done_cond;	/* the interrupt may set it between the clearing and the first look */
 u64 frame_done_cnt;
 
 static struct tx_isp_core_device *tuning_to_core(struct isp_core_tuning_driver *tuning)
@@ -312,6 +312,10 @@ static int isp_expr_set(struct isp_core_tuning_driver *tuning, const struct tuni
 			attr.integration_time = expr->set.time;
 			break;
 		case 1:
+			if (!core->vin.attr) {	/* no sensor: was not checked */
+				ISP_WARNING("err: %s,%d no sensor\n", __func__, __LINE__);
+				return -1;
+			}
 			line_us = core->vin.attr->one_line_expr_in_us;
 			if (!line_us) {
 				ISP_WARNING("err: %s,%d one_line_expr_in_us = 0\n", __func__, __LINE__);
@@ -415,6 +419,10 @@ static int isp_fps_set(struct isp_core_tuning_driver *tuning, int fps)
 
 	if (fps == tuning_to_core(tuning)->vin.fps)
 		return 0;
+	if (!tuning_to_core(tuning)->vin.attr) {	/* no sensor: was not checked */
+		ISP_WARNING("Failed to set sensor fps=%u, no sensor\n", fps);
+		return -1;
+	}
 	ret = tx_isp_call_subdev_notify(tuning->parent, TX_ISP_EVENT_SENSOR_FPS, &fps);
 	if (ret) {
 		ISP_WARNING("Failed to set sensor fps=%u, ret=%d\n", fps, ret);
@@ -422,8 +430,7 @@ static int isp_fps_set(struct isp_core_tuning_driver *tuning, int fps)
 	}
 	tuning->ctrls.fps = fps;
 	tuning_to_core(tuning)->vin.fps = fps;
-	tisp_set_fps(TISP_DEV, fps);
-	return 0;
+	return tisp_set_fps(TISP_DEV, fps);
 }
 
 /* Lets the core driver load the parameter set at the end of a frame, see isp_daynight_switch. */
@@ -729,9 +736,13 @@ static int isp_core_ops_s_ctrl(struct isp_core_tuning_driver *tuning, const stru
 		return 0;
 
 	case ISP_CTRL_FCROP:
+		if (!tisp_msca_is_ready())	/* was not checked */
+			return -1;
 		tisp_s_fcrop_control(TISP_DEV, arg.fcrop);
 		return 0;
 	case ISP_CTRL_AUTOZOOM:
+		if (!tisp_msca_is_ready())	/* was not checked */
+			return -1;
 		isp_autozoom_set(&arg.autozoom);
 		return 0;
 	case ISP_CTRL_DRAW_BLOCK:
@@ -879,15 +890,20 @@ static int isp_wb_get(struct tuning_wb *wb)
 	return 0;
 }
 
-static void isp_sensor_get(struct isp_core_tuning_driver *tuning, struct tuning_sensor *sensor)
+static int isp_sensor_get(struct isp_core_tuning_driver *tuning, struct tuning_sensor *sensor)
 {
 	struct tx_isp_video_in *vin = &tuning_to_core(tuning)->vin;
 
+	if (!vin->attr) {		/* no sensor: was not checked */
+		ISP_WARNING("%s:%d no sensor\n", __func__, __LINE__);
+		return -1;
+	}
 	sensor->total_width = vin->attr->total_width;
 	sensor->total_height = vin->attr->total_height;
 	sensor->fps = vin->fps;
 	sensor->width = vin->vi_max_width;
 	sensor->height = vin->vi_max_height;
+	return 0;
 }
 
 /* the channel to get is the user's */
@@ -1073,7 +1089,9 @@ static int isp_core_ops_g_ctrl(struct isp_core_tuning_driver *tuning, struct v4l
 		return isp_statis_get(ctrl->value, isp_ae_hist_origin_get, sizeof(struct tisp_ae_statis),
 				      sizeof(((struct tisp_ae_statis *)0)->hist));
 	case ISP_CTRL_AE_MIN:
-		tisp_g_ae_min(TISP_DEV, arg.words);
+		ret = tisp_g_ae_min(TISP_DEV, arg.words);
+		if (ret)
+			return ret;
 		size = sizeof(arg.ae_min);
 		break;
 	case ISP_CTRL_AE_ZONE:
@@ -1142,7 +1160,9 @@ static int isp_core_ops_g_ctrl(struct isp_core_tuning_driver *tuning, struct v4l
 		break;
 
 	case ISP_CTRL_SENSOR_ATTR:
-		isp_sensor_get(tuning, &arg.sensor);
+		ret = isp_sensor_get(tuning, &arg.sensor);
+		if (ret)
+			return ret;
 		size = sizeof(arg.sensor);
 		break;
 	case ISP_CTRL_FPS:
@@ -1225,13 +1245,14 @@ static int isp_core_ops_g_ctrl(struct isp_core_tuning_driver *tuning, struct v4l
 
 /* ---------------------------------- node --------------------------------- */
 
-static long isp_core_tunning_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+static long isp_core_tuning_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct isp_core_tuning_driver *tuning = file_to_tuning(file);
 	struct isp_image_tuning_default_ctrl ctrl;
 	void __user *user = (void __user *)arg;
 	void *data = &ctrl;
 	unsigned int size = sizeof(ctrl);
+	bool waits;
 	int ret;
 
 	if (tuning->state != TUNING_OPENED)
@@ -1246,10 +1267,16 @@ static long isp_core_tunning_unlocked_ioctl(struct file *file, unsigned int cmd,
 	if (private_copy_from_user(data, user, size))
 		return -EFAULT;
 
+	/* it waits for a frame, and uses nothing that a stop frees */
+	waits = ctrl.dir != TX_ISP_PRIVATE_IOCTL_SET && ctrl.control.id == ISP_CTRL_WAIT_FRAME;
+	if (waits)
+		tx_isp_entry_unlock();
 	if (ctrl.dir == TX_ISP_PRIVATE_IOCTL_SET) {
 		ret = isp_core_ops_s_ctrl(tuning, &ctrl.control);
 	} else {
 		ret = isp_core_ops_g_ctrl(tuning, &ctrl.control);
+		if (waits)
+			tx_isp_entry_lock();
 		if (ret && ret != -ENOIOCTLCMD)
 			return ret;
 		if (private_copy_to_user(user, data, size))
@@ -1258,15 +1285,29 @@ static long isp_core_tunning_unlocked_ioctl(struct file *file, unsigned int cmd,
 	return ret == -ENOIOCTLCMD ? 0 : ret;
 }
 
+static long isp_core_tunning_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	long ret;
+
+	tx_isp_entry_lock();
+	ret = isp_core_tuning_ioctl(file, cmd, arg);
+	tx_isp_entry_unlock();
+	return ret;
+}
+
 static int isp_core_tunning_open(struct inode *inode, struct file *file)
 {
 	struct isp_core_tuning_driver *tuning = file_to_tuning(file);
 
-	if (tuning->state != TUNING_ACTIVE)
+	tx_isp_entry_lock();
+	if (tuning->state != TUNING_ACTIVE) {
+		tx_isp_entry_unlock();
 		return -1;
+	}
 	tisp_enable_tuning();
 	frame_done_cnt = 0;
 	tuning->state = TUNING_OPENED;
+	tx_isp_entry_unlock();
 	return 0;
 }
 
@@ -1275,7 +1316,9 @@ static int isp_core_tunning_release(struct inode *inode, struct file *file)
 	struct isp_core_tuning_driver *tuning = file_to_tuning(file);
 
 	ISP_INFO("##### %s %d #####\n", __func__, __LINE__);
+	tx_isp_entry_lock();
 	tuning->state = TUNING_ACTIVE;
+	tx_isp_entry_unlock();
 	return 0;
 }
 
@@ -1323,5 +1366,6 @@ struct isp_core_tuning_driver *isp_core_tuning_init(struct tx_isp_subdev *parent
 
 void isp_core_tuning_deinit(struct isp_core_tuning_driver *tuning)
 {
+	tisp_disable_tuning();
 	private_kfree(tuning);
 }

@@ -452,7 +452,8 @@ void JZ_Isp_Awb_Awbg2reg(const u32 *gain, u32 *regs)
 
 	if (trend[0] == 1) {
 		/* pairs for a high, a medium and a low temperature */
-		const u32 *t = &trend[_awb_ct >= 5000 ? 1 : _awb_ct > 3000 ? 3 : 5];
+		u32 ct = ACCESS_ONCE(_awb_ct);
+		const u32 *t = &trend[ct >= 5000 ? 1 : ct > 3000 ? 3 : 5];
 
 		awb_gr_offset = t[0];
 		awb_gb_offset = t[1];
@@ -549,18 +550,18 @@ u32 ISPAWBInterpolation1(u32 q, u32 v, u32 x0, u32 x1, u32 y0, u32 y1)
 	return ISPAWBInterpolation2(q, v, x0, x1, y0 << q, y1 << q);
 }
 
-/*
- * The first i with pos[i - 1] <= v < pos[i], or AWB_MAX_NODES for the last
- * point; 0 if v is outside.
- */
+/* after awb_clamp_colour() only possible if the positions are not in order */
+static bool awb_outside(u32 q, u32 v, const u32 *pos)
+{
+	return v < pos[0] << q || v > pos[AWB_MAX_NODES - 1] << q;
+}
+
+/* the first i with pos[i - 1] <= v < pos[i], or AWB_MAX_NODES for the last point or none */
 static int awb_find_cell(u32 q, u32 v, const u32 *pos)
 {
-	const u32 last = pos[AWB_MAX_NODES - 1] << q;
 	int i;
 
-	if (v < pos[0] << q || v > last)
-		return 0;
-	if (v != last)
+	if (v != pos[AWB_MAX_NODES - 1] << q)
 		for (i = 1; i < AWB_MAX_NODES; i++)
 			if (v >= pos[i - 1] << q && v < pos[i] << q)
 				return i;
@@ -634,9 +635,16 @@ static void awb_weigh_by_mesh(const struct awb_ct_param *p, const u32 *rgbg)
 		for (x = 0; x != p->cols; x++, rgbg++) {
 			u32 rg = rgbg[0], bg = rgbg[n], w = 0;
 			int ir = awb_find_cell(q, rg, p->rg_pos), ib = awb_find_cell(q, bg, p->bg_pos);
+			bool rg_out = awb_outside(q, rg, p->rg_pos), bg_out = awb_outside(q, bg, p->bg_pos);
 
-			/* outside is only possible if the positions are not in order */
-			if (ir && ib) {
+			/*
+			 * The original takes column -1 for a zone outside in R/G:
+			 * the last one of the row before.  It also counts in front
+			 * of the table, where there is no such row; not here.
+			 */
+			if (rg_out && !bg_out && min(ib, AWB_CELLS) > 1)
+				Cluster_rgbg_index_num[min(ib, AWB_CELLS) - 2][AWB_CELLS - 1]++;
+			if (!rg_out && !bg_out) {
 				Cluster_rgbg_index_num[min(ib, AWB_CELLS) - 1][min(ir, AWB_CELLS) - 1]++;
 				w = awb_mesh_value(p, p->weight, rg, bg, ir, ib);
 				if (p->ct_para[0] == 1) {

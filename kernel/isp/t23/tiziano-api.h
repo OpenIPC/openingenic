@@ -176,6 +176,7 @@ extern struct tisp_autozoom *tisp_tattr;
 void tisp_mscaler_mask_change(int change);
 int tisp_mscaler_mask_setreg(void);
 int tisp_msca_state(void);
+bool tisp_msca_is_ready(void);
 void tisp_msca_Shd_ctrl(int dev);
 
 #endif /* __TIZIANO_API_H__ */

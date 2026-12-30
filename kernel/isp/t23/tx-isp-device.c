@@ -816,8 +816,14 @@ static int tx_isp_set_ae_algo_handle(struct tx_isp_module *module, unsigned long
 		ISP_ERROR("[ %s:%d ] copy from user error\n", __func__, __LINE__);
 		return -EFAULT;
 	}
-	if(result.change == 1)
+	if(result.change == 1){
+		struct tx_isp_core_device *core = tx_isp_get_core_device(module);
+
+		/* no sensor, or no tisp_init() got as far as the events yet: was not checked */
+		if(!core || !core->vin.attr || !tisp_event_ready(0))
+			return -EPERM;
 		tisp_ae_algo_handle((struct tisp_ae_algo_attr *)&result);
+	}
 	return 0;
 }
 
@@ -1002,6 +1008,8 @@ static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned 
 	struct miscdevice *dev = filp->private_data;
 	struct tx_isp_module *module = miscdev_to_module(dev);
 	int ret = 0;
+
+	tx_isp_entry_lock();
 	switch(cmd){
 		case VIDIOC_ENUMINPUT:
 			ret = tx_isp_sensor_enum_input(module, arg);
@@ -1093,6 +1101,7 @@ static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned 
 		default:
 			break;
 	}
+	tx_isp_entry_unlock();
 	return ret;
 }
 
@@ -1106,6 +1115,7 @@ static int tx_isp_open(struct inode *inode, struct file *file)
 	int index = 0;
 	int ret = 0;
 
+	tx_isp_entry_lock();
 	private_mutex_lock(&ispdev->mlock);
 	if(ispdev->refcnt){
 		ispdev->refcnt++;
@@ -1130,6 +1140,7 @@ static int tx_isp_open(struct inode *inode, struct file *file)
 		ispdev->refcnt = 1;
 exit:
 	private_mutex_unlock(&ispdev->mlock);
+	tx_isp_entry_unlock();
 	return ret;
 }
 
@@ -1142,6 +1153,7 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 	struct tx_isp_subdev *subdev = NULL;
 	int ret = 0;
 	int index = 0;
+	tx_isp_entry_lock();
 	private_mutex_lock(&ispdev->mlock);
 	if(--ispdev->refcnt)
 		goto exit;
@@ -1162,6 +1174,7 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 
 exit:
 	private_mutex_unlock(&ispdev->mlock);
+	tx_isp_entry_unlock();
 	return ret;
 }
 

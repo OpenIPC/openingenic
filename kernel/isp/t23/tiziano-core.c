@@ -372,6 +372,12 @@ void tisp_top_init(int dev)
 	system_irq_func_set(dev, 13, tisp_ipc_frame_done_interrupt_static);
 }
 
+/* The parameters and buffers are there from tisp_init() to tisp_deinit(). */
+bool tisp_is_started(void)
+{
+	return tparams_day && tparams_night;
+}
+
 /* start */
 void tisp_ipc_triger(const struct tisp_sensor_info *sensor)
 {
@@ -439,8 +445,9 @@ int tisp_init(int dev, struct tisp_sensor_info *sensor)
 	system_reg_write(ISP_IRQ_MASK, 0xffffffff);
 
 	tisp_top_init(dev);
-	tiziano_ae_init(tispinfo.height, tispinfo.width, sensor->min_integration_time, 0,
-			sensor->min_integration_time_short, 0);
+	if (tiziano_ae_init(tispinfo.height, tispinfo.width, sensor->min_integration_time, 0,
+			    sensor->min_integration_time_short, 0) == -ENOMEM)
+		return -1;		/* was not checked, and the AE writes there */
 	tiziano_gamma_init();
 	tiziano_awb_init(tispinfo.height, tispinfo.width);
 	tiziano_lsc_init(info->height, info->width);
@@ -637,6 +644,12 @@ int tisp_event_set_cb(int dev, int id, void *func)
 	return 0;
 }
 
+/* the lists are there from the first tisp_event_init() on, also after a stop */
+bool tisp_event_ready(int dev)
+{
+	return tevent_info[dev].free.next;
+}
+
 int tisp_event_push(int dev, struct tisp_event *event)
 {
 	struct tisp_event *e;
@@ -664,7 +677,7 @@ int tisp_event_exit(int dev)
 	struct tisp_event event = { .id = TISP_EVENT_EXIT };	/* the rest was not initialised */
 
 	/* nobody to wake up, and no lists, before the first tisp_event_init() */
-	if (tevent_info[dev].free.next)
+	if (tisp_event_ready(dev))
 		tisp_event_push(dev, &event);
 
 	return 0;

@@ -17,6 +17,7 @@
 
 #include "include/tx-isp-debug.h"
 #include "tiziano-modules.h"
+#include "tx-isp-core.h"
 
 #define TISP_DEV_NAME		"tisp"
 
@@ -327,7 +328,7 @@ static void tisp_put_version(struct tisp_par *par, const char *version)
 	memcpy(par->data, version, par->len);
 }
 
-static long tisp_code_tuning_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+static long tisp_code_tuning_cmd(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	void __user *argp = (void __user *)arg;
 	struct tisp_par *par = filp->private_data;
@@ -395,6 +396,17 @@ static long tisp_code_tuning_ioctl(struct file *filp, unsigned int cmd, unsigned
 err_get:
 	ISP_ERROR("get ioctl par copy_to_user error!!!\n");
 	return -EFAULT;
+}
+
+/* The node goes away with a stop, but not for those who have it open. */
+static long tisp_code_tuning_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	long ret;
+
+	tx_isp_entry_lock();
+	ret = tisp_is_started() ? tisp_code_tuning_cmd(filp, cmd, arg) : -ENODEV;
+	tx_isp_entry_unlock();
+	return ret;
 }
 
 /*

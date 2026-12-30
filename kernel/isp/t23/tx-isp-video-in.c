@@ -584,7 +584,7 @@ static int video_input_cmd_show(struct seq_file *m, void *v)
 	return len;
 }
 
-static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer, size_t count, loff_t *f_pos)
+static ssize_t video_input_cmd(struct file *file, const char __user *buffer, size_t count, loff_t *f_pos)
 {
 	int ret = 0;
 	int len = 0;
@@ -659,6 +659,17 @@ static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer,
 	if(count > VIDEOIN_CMD_BUF_SIZE)
 		kfree(buf);
 	return count;
+}
+
+/* the sensor can't go away before the command's end */
+static ssize_t video_input_cmd_set(struct file *file, const char __user *buffer, size_t count, loff_t *f_pos)
+{
+	ssize_t ret;
+
+	tx_isp_entry_lock();
+	ret = video_input_cmd(file, buffer, count, f_pos);
+	tx_isp_entry_unlock();
+	return ret;
 }
 
 static int video_input_cmd_open(struct inode *inode, struct file *file)

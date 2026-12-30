@@ -773,14 +773,16 @@ unlock:
 
 
 /**
- * __vb2_get_done_vb() - wait for a buffer ready for dequeuing, and take it
+ * __vb2_get_done_vb() - wait for a buffer ready for dequeuing, and take it.
+ * All of it under the lock: another process may stop the stream and free the buffer.
  *
  * A signal does not end the wait, unless it kills the process: libimp does not
  * expect that.
  */
-static int __vb2_get_done_vb(struct fs_vb2_queue *q, struct fs_vb2_buffer **vb)
+static int __vb2_get_done_vb(struct fs_vb2_queue *q, struct v4l2_buffer *buf)
 {
 	struct tx_isp_frame_channel *chan = vbq_to_frame_chan(q);
+	struct fs_vb2_buffer *vb;
 	unsigned long flags = 0;
 
 	for (;;) {
@@ -791,9 +793,18 @@ static int __vb2_get_done_vb(struct fs_vb2_queue *q, struct fs_vb2_buffer **vb)
 
 		private_spin_lock_irqsave(&chan->slock, flags);
 		if (!list_empty(&q->done_list)) {
-			*vb = list_first_entry(&q->done_list, struct fs_vb2_buffer, done_entry);
-			list_del(&(*vb)->done_entry);
+			vb = list_first_entry(&q->done_list, struct fs_vb2_buffer, done_entry);
+			list_del(&vb->done_entry);
 			q->done_count--;
+			/* Fill buffer information for the userspace */
+			__fill_v4l2_buffer(vb, buf);
+			if (frame_channel_is_direct(chan)) {
+				vb->state = FS_VB2_BUF_STATE_ACTIVE;
+				list_add_tail(&vb->queued_entry, &q->queued_list);
+				q->queued_count++;
+			} else {
+				vb->state = FS_VB2_BUF_STATE_DEQUEUED;
+			}
 			private_spin_unlock_irqrestore(&chan->slock, flags);
 			return 0;
 		}
@@ -828,9 +839,7 @@ static int __vb2_get_done_vb(struct fs_vb2_queue *q, struct fs_vb2_buffer **vb)
 static int frame_channel_vb2_dqbuf(struct tx_isp_frame_channel *chan, unsigned long arg)
 {
 	struct fs_vb2_queue *q = NULL;
-	struct fs_vb2_buffer *vb;
 	struct v4l2_buffer buf;
-	unsigned long flags = 0;
 	int ret = 0;
 
 	if(IS_ERR_OR_NULL(chan)){
@@ -854,21 +863,9 @@ static int frame_channel_vb2_dqbuf(struct tx_isp_frame_channel *chan, unsigned l
 		return -EINVAL;
 	}
 
-	ret = __vb2_get_done_vb(q, &vb);
+	ret = __vb2_get_done_vb(q, &buf);
 	if (ret < 0)
 		return ret;
-
-	/* Fill buffer information for the userspace */
-	__fill_v4l2_buffer(vb, &buf);
-	private_spin_lock_irqsave(&chan->slock, flags);
-	if (frame_channel_is_direct(chan)) {
-		vb->state = FS_VB2_BUF_STATE_ACTIVE;
-		list_add_tail(&vb->queued_entry, &q->queued_list);
-		q->queued_count++;
-	} else {
-		vb->state = FS_VB2_BUF_STATE_DEQUEUED;
-	}
-	private_spin_unlock_irqrestore(&chan->slock, flags);
 
 	ret = copy_to_user((void __user *)arg, &buf, sizeof(buf));
 	if(ret){
@@ -1287,15 +1284,18 @@ static int frame_channel_open(struct inode *inode, struct file *file)
 		return -EINVAL;
 	}
 
+	private_mutex_lock(&chan->vbq.mlock);	/* another open file may use its buffers */
 	private_mutex_lock(&chan->mlock);
 	if(chan->state < TX_ISP_MODULE_ACTIVATE){
 		private_mutex_unlock(&chan->mlock);
+		private_mutex_unlock(&chan->vbq.mlock);
 		ISP_ERROR("Frame channel%d is slake now, Please activate it firstly!\n", chan->index);
 		return -EPERM;
 	}
 	if(chan->state == TX_ISP_MODULE_RUNNING){
 		/* its buffers are the ISP's now */
 		private_mutex_unlock(&chan->mlock);
+		private_mutex_unlock(&chan->vbq.mlock);
 		ISP_ERROR("Frame channel%d is streaming!\n", chan->index);
 		return -EBUSY;
 	}
@@ -1307,6 +1307,7 @@ static int frame_channel_open(struct inode *inode, struct file *file)
 	private_init_completion(&chan->comp);
 	__vb2_queue_free(&chan->vbq, chan->vbq.num_buffers);
 	chan->state = TX_ISP_MODULE_INIT;
+	private_mutex_unlock(&chan->vbq.mlock);
 
 	return ISP_SUCCESS;
 }
@@ -1320,11 +1321,13 @@ static int frame_channel_release(struct inode *inode, struct file *file)
 		return -EINVAL;
 	}
 
+	private_mutex_lock(&chan->vbq.mlock);	/* another open file may use them */
 	if(chan->state == TX_ISP_MODULE_RUNNING){
 		__frame_channel_vb2_streamoff(chan, chan->vbq.type);
 		__vb2_queue_free(&chan->vbq, chan->vbq.num_buffers);
 		chan->state = TX_ISP_MODULE_ACTIVATE;
 	}
+	private_mutex_unlock(&chan->vbq.mlock);
 
 	return ISP_SUCCESS;
 }
@@ -1369,11 +1372,13 @@ static int fs_slake_module(struct tx_isp_subdev *sd)
 
 	for(index = 0; index < fs->num_chans; index++){
 		chan = &(fs->chans[index]);
+		private_mutex_lock(&chan->vbq.mlock);	/* an open file may use them */
 		if(chan->state == TX_ISP_MODULE_RUNNING){
 			__frame_channel_vb2_streamoff(chan, chan->vbq.type);
 			__vb2_queue_free(&chan->vbq, chan->vbq.num_buffers);
 		}
 		chan->state = TX_ISP_MODULE_SLAKE;
+		private_mutex_unlock(&chan->vbq.mlock);
 	}
 	fs->state = TX_ISP_MODULE_SLAKE;
 	return 0;
@@ -1501,6 +1506,7 @@ static int isp_framesource_show(struct seq_file *m, void *v)
 					  pre_dequeue.cnt, pre_dequeue.intc_cnt, 0);
 		}
 		len += seq_printf(m ,"---------------------------\n");
+		private_mutex_lock(&vbq->mlock);	/* they may be freed now */
 		for (i = 0; i < ISP_VIDEO_MAX_FRAME; i++) {
 			struct fs_vb2_buffer *vb = vbq->bufs[i];
 
@@ -1509,6 +1515,7 @@ static int isp_framesource_show(struct seq_file *m, void *v)
 			len += seq_printf(m ,"buf:%d, state:%d, buf_state:%d, buf_qcnt:%d, buf_dqcnt:%d\n", i,
 					  vb->state, vb->buf_state, vb->qcnt, vb->dqcnt);
 		}
+		private_mutex_unlock(&vbq->mlock);
 	}
 	return len;
 }
