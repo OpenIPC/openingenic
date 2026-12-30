@@ -128,12 +128,18 @@ struct awb_point init_interp_2d_point(u32 rg_idx, u32 bg_idx, const s16 *mesh,
 	if (rg_idx > len) {
 		rg_idx = len - 1;
 		point.rg = rg_pos[rg_idx] + MESH_BORDER;
+	} else if ((s32)rg_idx < 0) {
+		rg_idx = 0;
+		point.rg = rg_pos[0] - MESH_BORDER;
 	} else {
 		point.rg = rg_pos[rg_idx];
 	}
 	if (bg_idx > len) {
 		bg_idx = len - 1;
 		point.bg = bg_pos[bg_idx] + MESH_BORDER;
+	} else if ((s32)bg_idx < 0) {
+		bg_idx = 0;
+		point.bg = bg_pos[0] - MESH_BORDER;
 	} else {
 		point.bg = bg_pos[bg_idx];
 	}

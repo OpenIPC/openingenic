@@ -1896,7 +1896,8 @@ uint8_t apical_sensor_calibration_update(uint32_t idx, uint8_t direction, void *
 	*ret_value = 0;
 	if (idx >= _CALIBRATION_TOTAL_SIZE || !data)
 		return bad_argument(ret_value);
-	if (data_size != _GET_SIZE(idx)) {
+	/* size 0: no table, as before the first start; _GET_LUT_PTR() would wait forever */
+	if (!data_size || data_size != _GET_SIZE(idx)) {
 		*ret_value = ERR_WRONG_SIZE;
 		return FAIL;
 	}

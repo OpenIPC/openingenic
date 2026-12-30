@@ -6,6 +6,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+#include <linux/bitops.h>
 #include <linux/string.h>
 
 #include "apical_command_api_impl.h"
@@ -313,6 +314,48 @@ static const struct {
 	[CALIBRATION]	= { EXPOSURE_LOG2_ID, GAIN_LOG2_ID },
 };
 
+/*
+ * Before the first start there are no machines, no sensor and no calibration
+ * tables.  The driver lets some calls through then, e.g. opening a frame
+ * channel sets its crop: the commands that need any of these are refused,
+ * where the original read through NULL or waited for a table forever.  The
+ * others only use the settings or the registers.
+ */
+#define NEEDS_START_SET		BIT(COMMAND_SET)
+#define NEEDS_START_GET		BIT(COMMAND_GET)
+#define NEEDS_START		(NEEDS_START_SET | NEEDS_START_GET)
+
+static const uint8_t needs_start[ARRAY_SIZE(commands)] = {
+	[SENSOR_ID] = NEEDS_START_GET,
+	[ISP_SYSTEM_STATE] = NEEDS_START,
+	[RESOLUTION_ACTIVE_IMAGE_ID] = NEEDS_START_SET,
+	[SENSOR_FPS_MODE_ID] = NEEDS_START,
+	[WDR_MODE_ID] = NEEDS_START,
+	[ORIENTATION_HFLIP_ID] = NEEDS_START,
+	[ORIENTATION_VFLIP_ID] = NEEDS_START,
+	[IMAGE_RESIZE_ENABLE_ID] = NEEDS_START_SET,
+	[HISTOGRAM_LUM_CAPTURE_ID] = NEEDS_START_GET,
+	[AE_SPLIT_PRESET_ID] = NEEDS_START_SET,
+	[AE_EXPOSURE_ID] = NEEDS_START_GET,
+	[AE_ROI_ID] = NEEDS_START_SET,
+	[ANTIFOG_MODE_ID] = NEEDS_START_SET,
+	[AWB_MODE_ID] = NEEDS_START_SET,
+	[AWB_RANGE_LOW_ID] = NEEDS_START_SET,
+	[AWB_RANGE_HIGH_ID] = NEEDS_START_SET,
+	[AWB_ROI_ID] = NEEDS_START_SET,
+	[IRIDIX_MODE_ID] = NEEDS_START_SET,
+	[SCENE_MODE_ID] = NEEDS_START_SET,
+	[COLOR_MODE_ID] = NEEDS_START_SET,
+	[FR_OUTPUT_MODE_ID] = NEEDS_START_SET,
+	[DS1_OUTPUT_MODE_ID] = NEEDS_START_SET,
+	[DS2_OUTPUT_MODE_ID] = NEEDS_START_SET,
+	[BRIGHTNESS_STRENGTH_ID] = NEEDS_START_SET,
+	[CONTRAST_STRENGTH_ID] = NEEDS_START_SET,
+	[SATURATION_STRENGTH_ID] = NEEDS_START_SET,
+	[LED_FLASH_MODE_ID] = NEEDS_START_SET,
+	[LED_FLASH_TIMEE_ID] = NEEDS_START_SET,
+};
+
 uint8_t apical_command(uint8_t command_type, uint8_t command, uint32_t value,
 		       uint8_t direction, uint32_t *ret_value)
 {
@@ -323,6 +366,12 @@ uint8_t apical_command(uint8_t command_type, uint8_t command, uint32_t value,
 	    command < command_types[command_type].first ||
 	    command > command_types[command_type].last)
 		return NOT_EXISTS;
+
+	if (!isp->fw && direction <= COMMAND_GET &&
+	    needs_start[command] & BIT(direction)) {
+		*ret_value = ERR_BAD_ARGUMENT;
+		return NOT_PERMITTED;
+	}
 
 	return commands[command](isp, value, direction, ret_value);
 }

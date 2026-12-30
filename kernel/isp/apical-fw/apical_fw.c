@@ -254,10 +254,15 @@ static void check_layout(void)
 
 void apical_fw_init(struct apical_fw *fw)
 {
+	/* the original allocated another one, and lost it, at every start */
+	sem_t wakeup = fw->wakeup;
+
 	check_layout();
 
 	memset(fw, 0, sizeof(*fw));
-	init_semaphore(&fw->wakeup);
+	fw->wakeup = wakeup;
+	if (!fw->wakeup.psem)
+		init_semaphore(&fw->wakeup);
 	apical_fw_interrupts_init(fw);
 
 	/* the interrupt stays off until all machines have started */
