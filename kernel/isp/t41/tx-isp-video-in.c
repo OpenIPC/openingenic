@@ -127,8 +127,8 @@ static long subdev_sensor_ops_register_sensor(struct tx_isp_subdev *sd, void *ar
 
 	ret = tx_isp_subdev_call(sensor_sd, core, g_chip_ident, &sensor_sd->chip);
 	if(ret != ISP_SUCCESS){
+		/* the sensor's remove() releases and frees sensor_sd; it was released again here */
 		vin_release_i2c(sensor_sd);
-		tx_isp_subdev_deinit(sensor_sd);
 		return -EINVAL;
 	}
 
@@ -266,6 +266,21 @@ static long subdev_sensor_ops_get_input(struct tx_isp_subdev *sd, struct tx_isp_
 }
 
 /*
+ * The start of a sensor failed: stop what there is of it, as for another input.
+ * It stayed active, and the next try succeeded without doing anything.
+ */
+static void vin_undo_input(struct tx_isp_vin_device *vi, struct tx_isp_sensor *sensor,
+			   int vinum, bool inited)
+{
+	struct tx_isp_initarg off = { .enable = 0, .vinum = vinum };
+
+	if (inited)
+		tx_isp_call_subdev_notify(&sensor->sd, TX_ISP_EVENT_SUBDEV_INIT, &off);
+	vi->active[sensor->info.sensor_id] = NULL;
+	tx_isp_call_subdev_notify(&sensor->sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, NULL);
+}
+
+/*
  * Start or stop using the sensor of an input.  At the start input->vinum
  * becomes the sensor's width << 16 | height.
  */
@@ -324,12 +339,17 @@ static int subdev_sensor_ops_set_input(struct tx_isp_subdev *sd, struct tx_isp_i
 	/* lastly, init the pipeline */
 	vi->active[sensor->info.sensor_id] = sensor;
 	ret = tx_isp_call_subdev_notify(&sensor->sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
-	if (ret != ISP_SUCCESS)
+	if (ret != ISP_SUCCESS) {
+		if (ret != -ENOIOCTLCMD)	/* this one is no error for the application */
+			vin_undo_input(vi, sensor, input->vinum, false);
 		return ret;
+	}
 	ret = tx_isp_call_subdev_notify(&sensor->sd, TX_ISP_EVENT_SUBDEV_INIT, input);
 	if (ret != ISP_SUCCESS) {
 		ISP_WARNING("[ %s:%d ] Failed to deinit the pipeline of %s.\n",
 			    __func__, __LINE__, sensor->attr.name);
+		if (ret != -ENOIOCTLCMD)
+			vin_undo_input(vi, sensor, input->vinum, true);
 		return ret;
 	}
 	input->vinum = ((sensor->video.vi_max_width & 0x7fff) << 16) | (sensor->video.vi_max_height & 0xffff);

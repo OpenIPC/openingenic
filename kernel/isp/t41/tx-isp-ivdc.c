@@ -793,6 +793,7 @@ static ssize_t ivdc_misc_read(struct file *file, char __user *buffer, size_t cou
 }
 
 static struct file_operations ivdc_misc_fops = {
+	.owner = THIS_MODULE,	/* see tx_isp_fops */
 	.open = ivdc_misc_open,
 	.release = ivdc_misc_release,
 	.read = ivdc_misc_read,

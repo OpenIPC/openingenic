@@ -600,6 +600,7 @@ static int tx_isp_core_ops_g_ctrl(int vinum, struct isp_core_tuning_driver *tuni
 		if (ret)
 			break;
 		wait = arg;
+		/* no error after a timeout: libimp would pass it on, the count tells */
 		isp_frame_done_wait(vinum, wait->timeout, &wait->count);
 		wait->reserved[0] = 0;
 		break;
@@ -718,6 +719,7 @@ static int isp_core_tunning_release(struct inode *inode, struct file *file)
 }
 
 static struct file_operations isp_core_tunning_fops = {
+	.owner = THIS_MODULE,	/* see tx_isp_fops */
 	.open = isp_core_tunning_open,
 	.release = isp_core_tunning_release,
 	.unlocked_ioctl = isp_core_tunning_unlocked_ioctl,
