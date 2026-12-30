@@ -319,7 +319,13 @@ static int vic_core_s_stream(struct tx_isp_subdev *sd, int enable)
 		if (vsd->state == TX_ISP_MODULE_RUNNING)
 			return 0;
 		ret = tx_isp_vic_start(vsd);
-		vsd->state = TX_ISP_MODULE_RUNNING;
+		/*
+		 * The original was "running" also when nothing was started, and the
+		 * next try did nothing.  A DVP port runs also after a bad format.
+		 */
+		if (!ret || (!IS_ERR_OR_NULL(vsd->vin.attr) &&
+			     vsd->vin.attr->dbus_type == TX_SENSOR_DATA_INTERFACE_DVP))
+			vsd->state = TX_ISP_MODULE_RUNNING;
 	} else if (vsd->state == TX_ISP_MODULE_RUNNING) {
 		vsd->state = TX_ISP_MODULE_INIT;
 	}
