@@ -423,23 +423,24 @@ bool tisp_msca_is_ready(void)
 	return mscaHardPar[1] && mscaHardPar[2];
 }
 
-/* the part of the picture that all channels are made of; the whole unless all are on */
+/* the part of the picture that the channels are made of: all of them share it */
 int tisp_msca_write_reg(int dev)
 {
-	struct tisp_msca_channel *const *par = mscaHardPar;
-	u16 left, top, right = 0, bottom = 0;
+	u16 left = 0xffff, top = 0xffff, right = 0, bottom = 0;
 	int ch;
 
-	if (par[0]->enable && par[1]->enable && par[2]->enable) {
-		left = min3(par[0]->fcrop_x, par[1]->fcrop_x, par[2]->fcrop_x);
-		top = min3(par[0]->fcrop_y, par[1]->fcrop_y, par[2]->fcrop_y);
-		for (ch = 0; ch < TISP_CHANNEL_NUM; ch++) {
-			if (par[ch]->fcrop_width + left > right)
-				right = par[ch]->fcrop_width + left;
-			if (par[ch]->fcrop_height + top > bottom)
-				bottom = par[ch]->fcrop_height + top;
-		}
-	} else {
+	/* only with all channels on, before: else a front crop was taken from 0,0 */
+	for (ch = 0; ch < TISP_CHANNEL_NUM; ch++) {
+		const struct tisp_msca_channel *par = mscaHardPar[ch];
+
+		if (!par->enable)
+			continue;
+		left = min_t(u16, left, par->fcrop_x);
+		top = min_t(u16, top, par->fcrop_y);
+		right = max_t(u16, right, par->fcrop_x + par->fcrop_width);
+		bottom = max_t(u16, bottom, par->fcrop_y + par->fcrop_height);
+	}
+	if (!right || !bottom) {
 		left = 0;
 		top = 0;
 		right = s_msca_width;
@@ -799,13 +800,13 @@ void tisp_msca_api_set_fcrop(int dev, u8 enable, u16 top, u16 left, u16 width, u
 			msca[ch].fcrop_y = top;
 			msca[ch].fcrop_width = width;
 			msca[ch].fcrop_height = height;
-			tisp_msca_write_reg(dev);
 			tisp_msca_para_calc(dev, ch, &msca[ch]);
 			tisp_msca_curve_calc(dev, ch);
 			tisp_msca_init_chx_cfg(dev, ch, &msca[ch]);
-			tisp_msca_ch_curve_write_ctrl(dev);
-			system_reg_write(MSCA_UPDATE, 1);
 		}
+		tisp_msca_ch_curve_write_ctrl(dev);
+		/* last: a new part with the old steps could hang the scaler */
+		tisp_msca_write_reg(dev);
 	}
 	fcrop_en = enable;
 }
