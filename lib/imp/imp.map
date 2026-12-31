@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: MIT */
+/* The public API and a few functions for programs that link against them; the closed library exports all it has. */
+{
+	global:
+		IMP_*;
+		IMPPixfmtToString;
+		dsys_func_*;
+	local:
+		*;
+};

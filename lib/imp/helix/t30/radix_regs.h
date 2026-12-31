@@ -1,0 +1,110 @@
+/* SPDX-License-Identifier: MIT */
+/* Registers of T30's H.265 unit, named as in the kernel driver; the last ones have no name there. */
+#ifndef RADIX_REGS_H
+#define RADIX_REGS_H
+
+#define RADIX_BASE		0x13600000
+
+#define RDX_ODMA_GLB_TRIG		0x10000
+#define RDX_ODMA_GLB_CTRL		0x10004
+#define RDX_ODMA_PLY_BA			0x10008
+#define RDX_ODMA_PLC_BA			0x1000c
+#define RDX_ODMA_PL_STR			0x10010
+#define RDX_ODMA_TLY_BA			0x10014
+#define RDX_ODMA_TLC_BA			0x10018
+#define RDX_ODMA_TL_STR			0x1001c
+#define RDX_EFE_GLB_CTRL		0x20000
+#define RDX_EFE_FRM_SIZE		0x20004
+#define RDX_EFE_TILE_INFO		0x20008
+#define RDX_EFE_RAWY_BA			0x2000c
+#define RDX_EFE_RAWC_BA			0x20010
+#define RDX_EFE_RAW_STR			0x20014
+#define RDX_EFE_STAT			0x20018
+#define RDX_EFE_QPG_CTRL		0x20040
+#define RDX_EFE_ROI_INFOA		0x20044
+#define RDX_EFE_ROI_INFOB		0x20048
+#define RDX_EFE_CRP_FILT		0x20070
+#define RDX_EFE_CRP_CU16_OFST0		0x20090
+#define RDX_EFE_CRP_CU16_OFST1		0x20094
+#define RDX_EFE_CRP_CU32_OFST0		0x20098
+#define RDX_EFE_CRP_CU32_OFST1		0x2009c
+#define RDX_EFE_QP_TAB_LEN		0x200e0
+#define RDX_EFE_SAS_CU16_OFSTA		0x20118
+#define RDX_EFE_SAS_CU16_OFSTB		0x2011c
+#define RDX_EFE_SAS_CU32_OFSTA		0x20120
+#define RDX_EFE_SAS_CU32_OFSTB		0x20124
+#define RDX_EFE_ROI_INFOC		0x20140
+#define RDX_EFE_ROI_INFOD		0x20144
+#define RDX_EFE_TAB_ADDR		0x20168
+#define RDX_EFE_TAB_DATA		0x2016c
+#define RDX_MCE_GLB_CTRL		0x30000
+#define RDX_MCE_COMP_CTRL		0x30010
+#define RDX_MCE_ESTI_CTRL		0x30040
+#define RDX_MCE_MRGI			0x30044
+#define RDX_MCE_MVR			0x30048
+#define RDX_MCE_FRM_SIZE		0x30060
+#define RDX_MCE_FRM_STRD		0x30064
+#define RDX_MCE_SLC_SPOS		0x30068
+#define RDX_MD_INIT			0x40000
+#define RDX_MD_CFG0			0x40004
+#define RDX_MD_CFG1			0x40008
+#define RDX_MD_CFG2			0x4000c
+#define RDX_MD_CFG3			0x40010
+#define RDX_MD_CFG4			0x40014
+#define RDX_MD_CFG5			0x40018
+#define RDX_MD_RCFG0			0x40100
+#define RDX_MD_RCFG1			0x40104
+#define RDX_MD_RCFG2			0x40108
+#define RDX_DT_INIT			0x48000
+#define RDX_DT_CFG0			0x48004
+#define RDX_DT_CFG1			0x48008
+#define RDX_DBLK_GLB_TRIG		0x50000
+#define RDX_DBLK_GLB_CTRL		0x50004
+#define RDX_DBLK_MB_SIZE		0x50008
+#define RDX_DBLK_FLT_PARA		0x50010
+#define RDX_DBLK_FRM_SIZE		0x50018
+#define RDX_SAO_GLB_INFO		0x58020
+#define RDX_SAO_PIC_SIZE		0x58028
+#define RDX_SAO_SLICE_XY		0x5802c
+#define RDX_SAO_SLICE_INIT		0x58034
+#define RDX_BC_CFG0			0x60000
+#define RDX_BC_CFG1			0x60004
+#define RDX_BC_STATE_BASE		0x61000
+#define RDX_SDE_CFG0			0x68000
+#define RDX_SDE_CFG1			0x68004
+#define RDX_SDE_BS_ADDR			0x68008
+#define RDX_SDE_BS_LENG			0x6800c
+#define RDX_SDE_INIT			0x68010
+#define RDX_SDE_STATE_BASE		0x69000
+#define RDX_IPRED_CTRL			0x70000
+#define RDX_IPRED_BC_ST			0x70004
+#define RDX_IPRED_BC_INIT		0x70008
+#define RDX_IPRED_FRM_SIZE		0x7000c
+#define RDX_IPRED_SLV_MODE		0x70014
+#define RDX_IPRED_MOD_CTRL		0x70018
+#define RDX_IPRED_MODE0			0x7001c
+#define RDX_IPRED_MODE1			0x70020
+#define RDX_IPRED_MODE2			0x70024
+#define RDX_STC_CFG0			0x78000
+#define RDX_STC_CFG1			0x78004
+#define RDX_STC_SAO_MG			0x79000
+#define RDX_STC_SAO_TP			0x79004
+
+#define RDX_EFE_ROI_POS(n)	((n) < 8 ? 0x2004c + 4 * (n) : 0x20148 + 4 * ((n) - 8))
+#define RDX_EFE_CRP_THR(n)	(0x20074 + 4 * (n))
+#define RDX_EFE_SAS_THDG0(n)	(0x20100 + 4 * (n))
+#define RDX_EFE_SAS_THDG1(n)	(0x2010c + 4 * (n))
+#define RDX_MD_SCFG(n)		(0x400c0 + 4 * (n))
+#define RDX_MD_TABLE(n)		(0x40800 + 4 * (n))
+#define RDX_MCE_REF_Y		0x30800
+#define RDX_MCE_REF_C		0x30804
+#define RDX_MCE_LUMA_CTRL(p, n)	(0x30900 + 8 * (p) + 4 * (n))
+#define RDX_MCE_CHROMA_CTRL(p, n) (0x30980 + 8 * (p) + 4 * (n))
+#define RDX_MCE_LUMA_TAP(p, n)	(0x30a00 + 16 * (p) + 4 * (n))
+#define RDX_MCE_CHROMA_TAP(p, n) (0x30b00 + 16 * (p) + 8 * (n))
+#define RDX_R38000		0x38000
+#define RDX_R38004		0x38004
+#define RDX_R3807C		0x3807c
+#define RDX_R08008		0x08008
+
+#endif /* RADIX_REGS_H */
