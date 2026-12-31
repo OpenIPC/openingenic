@@ -471,7 +471,7 @@ int tisp_g_ae_hist(int dev, struct tisp_ae_statis *hist);
 int tisp_s_ae_hist(int dev, struct tisp_ae_statis hist);
 int tisp_s_wdr_en(int dev, int enable);
 int tisp_g_wdr_en(int dev, u32 *enable);
-void tisp_s_fcrop_control(int dev, struct tisp_fcrop crop);
+int tisp_s_fcrop_control(int dev, struct tisp_fcrop crop);
 void tisp_g_fcrop_control(int dev, struct tisp_fcrop *crop);
 void tisp_s_module_control(int dev, u32 control);
 void tisp_g_module_control(int dev, u32 *control);

@@ -1199,15 +1199,21 @@ int tisp_get_blc_attr(struct tisp_blc_attr *attr)
 
 static struct tisp_channel_attr * const channel_attr[TISP_CHANNEL_NUM] = { &ds0_attr, &ds1_attr, &ds2_attr };
 
-void tisp_s_autozoom_control(struct tisp_autozoom zoom)
+int tisp_s_autozoom_control(struct tisp_autozoom zoom)
 {
 	struct tisp_channel_attr *attr;
 
 	if (zoom.channel < 0 || zoom.channel >= TISP_CHANNEL_NUM)
-		return;
+		return 0;
 	if (!(msca_ch_en & MSCA_CH_ON(zoom.channel))) {
 		ISP_ERROR("Chan%d is not Enable!!!\n", zoom.channel);
-		return;
+		return 0;
+	}
+	if (zoom.scaler_enable && !tisp_fcrop_fits(ds0_attr.fcrop_width, ds0_attr.fcrop_height,
+						   zoom.channel, zoom.scaler_width, zoom.scaler_height)) {
+		ISP_ERROR("zoom %ux%u is too large for fcrop %ux%u\n", zoom.scaler_width,
+			  zoom.scaler_height, ds0_attr.fcrop_width, ds0_attr.fcrop_height);
+		return -EINVAL;
 	}
 	attr = channel_attr[zoom.channel];
 	attr->scaler_enable = zoom.scaler_enable;
@@ -1221,6 +1227,7 @@ void tisp_s_autozoom_control(struct tisp_autozoom zoom)
 	tisp_channel_attr_set(zoom.channel, attr);
 	msca_ch_en |= MSCA_UPDATE;
 	system_reg_write(ISP_MSCA_CH_EN, msca_ch_en);
+	return 0;
 }
 
 void tisp_g_autozoom_control(struct tisp_autozoom *zoom)
@@ -1291,6 +1298,18 @@ int tisp_s_fcrop_control(struct tisp_fcrop crop)
 	if (!crop.enable) {
 		ISP_ERROR("FCrop do not enable!!!\n");
 	} else {
+		/* was not checked */
+		if (crop.left > tispinfo.width || crop.width > tispinfo.width - crop.left ||
+		    crop.top > tispinfo.height || crop.height > tispinfo.height - crop.top) {
+			ISP_ERROR("fcrop %ux%u at %u,%u is outside the picture\n",
+				  crop.width, crop.height, crop.left, crop.top);
+			return -EINVAL;
+		}
+		if (!tisp_fcrop_fits(crop.width, crop.height, -1, 0, 0)) {
+			ISP_ERROR("fcrop %ux%u is too small for the size of the channels\n",
+				  crop.width, crop.height);
+			return -EINVAL;
+		}
 		ds0_attr.fcrop_enable = 1;
 		ds0_attr.fcrop_x = crop.left;
 		ds0_attr.fcrop_y = crop.top;

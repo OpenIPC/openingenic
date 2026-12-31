@@ -738,8 +738,7 @@ static int isp_core_ops_s_ctrl(struct isp_core_tuning_driver *tuning, const stru
 	case ISP_CTRL_FCROP:
 		if (!tisp_msca_is_ready())	/* was not checked */
 			return -1;
-		tisp_s_fcrop_control(TISP_DEV, arg.fcrop);
-		return 0;
+		return tisp_s_fcrop_control(TISP_DEV, arg.fcrop);
 	case ISP_CTRL_AUTOZOOM:
 		if (!tisp_msca_is_ready())	/* was not checked */
 			return -1;

@@ -612,6 +612,11 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 	attr.fcrop_y = fmt->fcrop_top;
 	attr.fcrop_width = fmt->fcrop_width;
 	attr.fcrop_height = fmt->fcrop_height;
+	if (!tisp_channel_fits_fcrop(pad->index, &attr)) {
+		ISP_ERROR("channel %d, %ux%u, is too large for the fcrop\n", pad->index,
+			  attr.scaler_width, attr.scaler_height);
+		return -EINVAL;
+	}
 	if (tisp_channel_attr_set(pad->index, &attr)) {
 		ISP_ERROR("%s:%d:tiziano set channel attr is error!!!\n", __func__, __LINE__);
 		return 0;
@@ -1046,6 +1051,12 @@ static int ispcore_link_setup(const struct tx_isp_subdev_pad *local,
 		}										\
 	}											\
 } while (0)
+
+/* the rate of cgu_isp, the first of the ISP's clocks */
+u32 ispcore_clk_rate(void)
+{
+	return ispcore_sd && ispcore_sd->clk_num ? private_clk_get_rate(ispcore_sd->clks[0]) : 0;
+}
 
 static int ispcore_activate_module(struct tx_isp_subdev *sd)
 {

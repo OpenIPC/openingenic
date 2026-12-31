@@ -639,14 +639,12 @@ static int isp_core_ops_s_ctrl(struct isp_core_tuning_driver *tuning, const stru
 		return 0;
 
 	case ISP_CTRL_FCROP:
-		tisp_s_fcrop_control(arg.fcrop);
-		return 0;
+		return tisp_s_fcrop_control(arg.fcrop);
 	case ISP_CTRL_MASK:
 		tisp_s_mscaler_mask_attr(arg.mask);
 		return 0;
 	case ISP_CTRL_AUTOZOOM:
-		tisp_s_autozoom_control(arg.autozoom);
-		return 0;
+		return tisp_s_autozoom_control(arg.autozoom);
 	case ISP_CTRL_SCALER_LEVEL:
 		tisp_s_scaler_level_control(arg.scaler_level.channel, arg.scaler_level.method,
 					    arg.scaler_level.level);

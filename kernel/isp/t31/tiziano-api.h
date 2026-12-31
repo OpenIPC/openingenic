@@ -159,7 +159,7 @@ int tisp_g_ncuinfo(void *info);
 void tisp_s_module_control(u32 control);
 int tisp_lsc_hvflip(int width, int height, int flip, int mirror);
 
-void tisp_s_autozoom_control(struct tisp_autozoom zoom);
+int tisp_s_autozoom_control(struct tisp_autozoom zoom);
 void tisp_g_autozoom_control(struct tisp_autozoom *zoom);
 int tisp_s_scaler_level_control(u8 channel, int method, u8 level);
 int tisp_set_frame_drop(int channel, const struct tisp_frame_drop *drop);

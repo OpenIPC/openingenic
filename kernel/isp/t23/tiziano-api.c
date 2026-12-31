@@ -1096,9 +1096,31 @@ int tisp_set_scaler_level_control(int dev)
 	return 0;
 }
 
-void tisp_s_fcrop_control(int dev, struct tisp_fcrop crop)
+int tisp_s_fcrop_control(int dev, struct tisp_fcrop crop)
 {
+	u32 width = tisp_par_info.sensor[0].width;
+	u32 height = tisp_par_info.sensor[0].height;
+	int ch;
+
+	/* was not checked */
+	if (crop.enable && (crop.left > width || crop.width > width - crop.left ||
+			    crop.top > height || crop.height > height - crop.top)) {
+		ISP_ERROR("fcrop %ux%u at %u,%u is outside the picture\n",
+			  crop.width, crop.height, crop.left, crop.top);
+		return -EINVAL;
+	}
+	/* the scaler hangs until the next boot if it has to enlarge more than about twice */
+	for (ch = 0; crop.enable && ch < TISP_CHANNEL_NUM; ch++) {
+		if (!mscaler.ch[ch].enable)
+			continue;
+		if (msca[ch].width > crop.width * 2 || msca[ch].height > crop.height * 2) {
+			ISP_ERROR("fcrop %ux%u is too small for channel %d, %ux%u\n",
+				  crop.width, crop.height, ch, msca[ch].width, msca[ch].height);
+			return -EINVAL;
+		}
+	}
 	tisp_msca_api_set_fcrop(dev, crop.enable, crop.top, crop.left, crop.width, crop.height);
+	return 0;
 }
 
 void tisp_g_fcrop_control(int dev, struct tisp_fcrop *crop)

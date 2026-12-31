@@ -345,6 +345,9 @@ int tisp_channel_start(int channel);
 int tisp_channel_stop(int channel);
 int tisp_channel_fifo_clear(int channel);
 int tisp_channel_attr_set(int channel, struct tisp_channel_attr *attr);
+u32 ispcore_clk_rate(void);
+bool tisp_fcrop_fits(u32 fcrop_width, u32 fcrop_height, int channel, u32 width, u32 height);
+bool tisp_channel_fits_fcrop(int channel, const struct tisp_channel_attr *attr);
 
 /* the tuning tool's interface */
 typedef void (*tisp_net_event)(void *msg, int len);

@@ -340,6 +340,35 @@ static int tisp_stats_init(void)
 	return 0;
 }
 
+/* the lines per second that the sensor sends, blanking included */
+static struct {
+	char name[16];
+	u32 fps;
+	u32 total_height;
+	u32 lines;
+} line_rate;
+
+/*
+ * A new rate changes the height of the sensor driver's frame, in data that stays
+ * after the stream.  The next start sets the rate back to the first one, but not
+ * the height.  Such a pair is wrong: a new rate with the old height.  The lines
+ * per second are then what they were.
+ */
+static void tisp_note_line_rate(const struct tisp_sensor_info *sensor)
+{
+	u32 num = sensor->fps >> 16, den = sensor->fps & 0xffff;
+
+	if (!num || !den || !sensor->total_height)
+		return;
+	if (!strncmp(line_rate.name, sensor->name, sizeof(line_rate.name)) &&
+	    line_rate.total_height == sensor->total_height && line_rate.fps != sensor->fps)
+		return;
+	strlcpy(line_rate.name, sensor->name, sizeof(line_rate.name));
+	line_rate.fps = sensor->fps;
+	line_rate.total_height = sensor->total_height;
+	line_rate.lines = sensor->total_height * num / den;
+}
+
 int tisp_init(struct tisp_sensor_info *sensor, char *path)
 {
 	u32 width, height, value;
@@ -350,6 +379,7 @@ int tisp_init(struct tisp_sensor_info *sensor, char *path)
 	memset(&ds1_attr, 0, sizeof(ds1_attr));
 	memset(&ds2_attr, 0, sizeof(ds2_attr));
 	memcpy(&sensor_info, sensor, sizeof(sensor_info));
+	tisp_note_line_rate(sensor);
 
 	tparams_day = private_vmalloc(sizeof(*tparams_day));
 	tparams_night = private_vmalloc(sizeof(*tparams_night));
@@ -538,6 +568,7 @@ int tiziano_sync_sensor_attr(struct tisp_sensor_info *sensor)
 {
 	struct tisp_sensor_info *info = &sensor_info;
 
+	tisp_note_line_rate(sensor);
 	info->width = sensor->width;
 	info->height = sensor->height;
 	info->max_again = tisp_math_exp2(sensor->max_again, 16, 10);
@@ -678,6 +709,68 @@ int tisp_channel_fifo_clear(int channel)
 	return 0;
 }
 
+/*
+ * Can the scalers make their pictures of a front crop?  @channel is to have the
+ * size width x height, the others keep theirs; -1: all keep theirs.
+ *
+ * To enlarge, they have to give more lines than come in.  With more pixels per
+ * line of the sensor than the ISP has clocks they do not follow: overflow in
+ * each picture, and no channel gets one any more until the next boot.  The
+ * channels share the clocks.  Measured with 1920x1080 and 640x360 together at
+ * nominally 2963 clocks: 2909 pixels work, 3047 do not; at twice that 4266 do.
+ * More than twice was never seen to work.
+ */
+bool tisp_fcrop_fits(u32 fcrop_width, u32 fcrop_height, int channel, u32 width, u32 height)
+{
+	u32 on = msca_ch_en == 0xffffffff ? 0 : msca_ch_en;
+	u32 pixels = 0, clk, clocks, w, h;
+	bool enlarge = false;
+	int ch;
+
+	for (ch = 0; ch < TISP_CHANNEL_NUM; ch++) {
+		if (ch == channel) {
+			w = width;
+			h = height;
+		} else if (on & MSCA_CH_ON(ch)) {
+			w = tisp_channel_attr(ch)->scaler_width;
+			h = tisp_channel_attr(ch)->scaler_height;
+		} else {
+			continue;
+		}
+		if (w > fcrop_width * 2 || h > fcrop_height * 2)
+			return false;
+		if (w > fcrop_width || h > fcrop_height)
+			enlarge = true;
+		pixels += w * h;
+	}
+	if (!enlarge)
+		return true;
+	if (!line_rate.lines)
+		return true;
+	clk = ispcore_clk_rate();
+	clocks = clk / line_rate.lines;
+	pixels /= fcrop_height;
+	if (clocks && pixels >= clocks) {
+		ISP_WARNING("fcrop %ux%u: %u pixels per line, %u clocks: %u Hz, %u lines/s (%u/%u fps x %u)\n",
+			    fcrop_width, fcrop_height, pixels, clocks, clk, line_rate.lines,
+			    line_rate.fps >> 16, line_rate.fps & 0xffff, line_rate.total_height);
+		return false;
+	}
+	return true;
+}
+
+/* channel 0 brings the front crop, the others get the one that is set */
+bool tisp_channel_fits_fcrop(int channel, const struct tisp_channel_attr *attr)
+{
+	const struct tisp_channel_attr *crop = channel ? &ds0_attr : attr;
+
+	if (!crop->fcrop_enable)
+		return true;
+	return tisp_fcrop_fits(crop->fcrop_width, crop->fcrop_height, channel,
+			       attr->scaler_enable ? attr->scaler_width : crop->fcrop_width,
+			       attr->scaler_enable ? attr->scaler_height : crop->fcrop_height);
+}
+
 int tisp_channel_attr_set(int channel, struct tisp_channel_attr *attr)
 {
 	struct tisp_channel_attr *own = tisp_channel_attr(channel);
@@ -713,6 +806,11 @@ int tisp_channel_attr_set(int channel, struct tisp_channel_attr *attr)
 	if (!attr->scaler_enable) {
 		attr->scaler_width = width;
 		attr->scaler_height = height;
+		/* tisp_s_fcrop_control() divides by them: they stayed zero */
+		if (own) {
+			own->scaler_width = width;
+			own->scaler_height = height;
+		}
 	}
 	system_reg_write(ISP_CH(channel, ISP_CH_RSZ_OSIZE), attr->scaler_width << 16 | attr->scaler_height);
 	system_reg_write(ISP_CH(channel, ISP_CH_RSZ_STEP),
