@@ -1255,6 +1255,8 @@ int tisp_s_osd_block_attr(int dev, const struct tisp_osd_block *block)
 
 	if (block->index >= MSCA_OSD_NUM)
 		return -EINVAL;		/* was not checked */
+	if (block->enable == 1 && block->width < 2)
+		return -EINVAL;		/* nothing is left of it, see below */
 
 	osd = &mscaler.omi.osd[block->index];
 	if (block->enable == 1) {
@@ -1274,7 +1276,11 @@ int tisp_s_osd_block_attr(int dev, const struct tisp_osd_block *block)
 		osd->enable = 1;
 		osd->left = block->left;
 		osd->top = block->top;
-		osd->width = block->width;
+		/*
+		 * An odd width stops the ISP: the last column is left out. The
+		 * stride stays, so the picture is read as before.
+		 */
+		osd->width = block->width & ~1;
 		osd->height = block->height;
 		osd->paddr = block->paddr;
 		osd->stride = block->stride;
