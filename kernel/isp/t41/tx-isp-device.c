@@ -124,6 +124,8 @@ struct completion awb_algo_comp[TISP_ALGO_COMP_NUM] = {
 };
 /* what the application gets of them; there while the custom AE is open */
 struct tisp_ae_algo_info *ae_info_mine[TISP_ALGO_COMP_NUM];
+/* the open file that the custom AE came from: it ends with it, see tx_isp_release() */
+static struct file *ae_algo_file[ISPCORENUM];
 static DEFINE_MUTEX(algo_mlock);	/* the pointers above, between the ioctls */
 
 /* the VIC completes it at the end of a frame, when the application asked for that */
@@ -1126,7 +1128,7 @@ static int tx_isp_set_ae_algo_handle(struct tx_isp_module *module, unsigned long
 	return 0;
 }
 
-static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, unsigned long arg)
+static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, struct file *file, unsigned long arg)
 {
 	struct tx_isp_core_device *core = tx_isp_get_core_device(module);
 	struct tx_isp_sensor_attribute *attr;
@@ -1161,6 +1163,7 @@ static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, unsigned long a
 		return -EINVAL;
 	tisp_ae_algo_init(vinum, 1, (struct tisp_ae_algo_init *)&func);
 	tisp_state_unlock();
+	ae_algo_file[vinum] = file;
 
 	attr = core->vin[vinum].attr;
 	func.fps = core->vin[vinum].fps;
@@ -1184,6 +1187,22 @@ static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, unsigned long a
 	return 0;
 }
 
+/* the ISP's own AE goes on */
+static void tx_isp_ae_algo_stop(unsigned int vinum)
+{
+	tisp_ae_algo_deinit(vinum);
+	if (tisp_state_lock(vinum)) {
+		tisp_ae_algo_init(vinum, 0, NULL);
+		tisp_state_unlock();
+	}
+
+	private_mutex_lock(&algo_mlock);
+	private_kfree(ae_info_mine[vinum]);
+	ae_info_mine[vinum] = NULL;
+	private_mutex_unlock(&algo_mlock);
+	ae_algo_file[vinum] = NULL;
+}
+
 static int tx_isp_set_ae_algo_close(struct tx_isp_module *module, unsigned long arg)
 {
 	struct tisp_algo_deinit deinit;
@@ -1194,16 +1213,7 @@ static int tx_isp_set_ae_algo_close(struct tx_isp_module *module, unsigned long 
 	}
 	if (deinit.vinum >= ISPCORENUM)
 		return -EINVAL;
-	tisp_ae_algo_deinit(deinit.vinum);
-	if (tisp_state_lock(deinit.vinum)) {
-		tisp_ae_algo_init(deinit.vinum, 0, NULL);
-		tisp_state_unlock();
-	}
-
-	private_mutex_lock(&algo_mlock);
-	private_kfree(ae_info_mine[deinit.vinum]);
-	ae_info_mine[deinit.vinum] = NULL;
-	private_mutex_unlock(&algo_mlock);
+	tx_isp_ae_algo_stop(deinit.vinum);
 	return 0;
 }
 
@@ -1355,7 +1365,7 @@ static long tx_isp_do_ioctl(struct file *filp, unsigned int cmd, unsigned long a
 	case TISP_VIDIOC_SET_AE_ALGO_HANDLE:
 		return tx_isp_set_ae_algo_handle(module, arg);
 	case TISP_VIDIOC_SET_AE_ALGO_OPEN:
-		return tx_isp_set_ae_algo_open(module, arg);
+		return tx_isp_set_ae_algo_open(module, filp, arg);
 	case TISP_VIDIOC_SET_AE_ALGO_CLOSE:
 		return tx_isp_set_ae_algo_close(module, arg);
 	case TISP_VIDIOC_SET_DEFAULT_BIN_PATH:
@@ -1449,6 +1459,10 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 	 * the misc devices' mutex, mlock: no node may go with mlock held.
 	 */
 	tx_isp_stream_lock();
+	/* a program that was killed did not close its custom AE */
+	for (index = 0; index < ISPCORENUM; index++)
+		if (ae_algo_file[index] == file)
+			tx_isp_ae_algo_stop(index);
 	private_mutex_lock(&ispdev->mlock);
 	if(--ispdev->refcnt)
 		goto exit;
