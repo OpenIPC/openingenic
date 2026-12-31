@@ -1823,6 +1823,12 @@ int tisp_ae_init(int dev, const struct tisp_sensor_info *sensor)
 	tisp_ae_clac_deflicker_cfg(dev);
 	st->started = 0;
 	st->stable = 0;
+	/* the modules start anew: the user algorithm's first gain is a change for them */
+	ta_custom_ev[dev] = 0;
+	ta_custom_tgain[dev] = 0;
+	ta_custom_again[dev] = 0;
+	ta_custom_ev_short[dev] = 0;
+	ta_custom_tgain_short[dev] = 0;
 
 	system_irq_func_set(dev, dev * TISP_SEC_IRQ + AE_HIST_IRQ, tisp_ae_interrupt_hist);
 	system_irq_func_set(dev, dev * TISP_SEC_IRQ + AE_STATIC_IRQ, tisp_ae_interrupt_static);

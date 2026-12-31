@@ -1379,6 +1379,9 @@ int tiziano_ae_init(u32 height, u32 width, u32 min_integration_time)
 
 	memset(&tisp_ae_ctrls, 0, sizeof(tisp_ae_ctrls));
 	memset(ae_ctrls, 0, sizeof(ae_ctrls));
+	/* the modules start anew, for the lowest gain: the first one is a change for them */
+	total_gain_old = 0;
+	again_old = 0;
 	q = _AePointPos[0];
 	tisp_ae_ctrls.ev = fix_point_mult3_32(q, r[REG_IT] << q, r[REG_AGAIN], r[REG_DGAIN]);
 

@@ -1957,6 +1957,8 @@ static int ae_init(struct ae_pipe *ae, u16 width, u16 height)
 	ae->wdr_en = 0;
 	ae->ev_init_en = 0;
 	ae->ev_init = 500;
+	/* the modules start anew: the user algorithm's first gain is a change for them */
+	ae->custom = (struct ae_custom){ .enable = ae->custom.enable };
 	tisp_ae_params_transmit(ae);
 	tisp_ae_params_refresh(ae, tparamsN[ae->dev]->ae, true);
 	ae_apply_params(ae);

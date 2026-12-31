@@ -1339,6 +1339,7 @@ int tiziano_awb_init(u32 height, u32 width)
 	u32 *p = _awb_parameter, i;
 
 	awb_first = 0;
+	first_frame = 1;	/* the gains are set anew, even for the same picture */
 	memset(&tisp_wb_attr, 0, sizeof(tisp_wb_attr));
 	tiziano_awb_params_refresh();
 	/* the zones fill the image, which is counted in 2 x 2 pixels */

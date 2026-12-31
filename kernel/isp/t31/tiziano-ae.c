@@ -1981,6 +1981,12 @@ int tiziano_ae_init(u32 height, u32 width, u32 min_integration_time, u32 unused,
 	memcpy(&tisp_ae_hist_last, &tisp_ae_hist, sizeof(tisp_ae_hist));
 	memset(&tisp_ae_ctrls, 0, sizeof(tisp_ae_ctrls));
 	memset(ae_ctrls, 0, sizeof(ae_ctrls));
+	/* the modules start anew, for the lowest gain: the first one is a change for them */
+	total_gain_old = 0;
+	again_old = 0;
+	ta_custom_ev = 0;
+	ta_custom_tgain = 0;
+	ta_custom_again = 0;
 	tiziano_ae_params_refresh();
 	tiziano_ae_init_exp_th();
 	tiziano_ae_para_addr();

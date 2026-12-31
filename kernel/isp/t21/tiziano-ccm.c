@@ -253,7 +253,7 @@ int tisp_ccm_ev_update(u32 ev)
 {
 	_ev = ev;
 	ev >>= 10;
-	if (tiz_absdiff(ev, ccm_real.ev) > ccm_real.ev_thres) {
+	if (ccm_real.force == 1 || tiz_absdiff(ev, ccm_real.ev) > ccm_real.ev_thres) {
 		jz_isp_ccm();
 		ccm_real.ev = ev;
 	}
@@ -264,7 +264,7 @@ int tisp_ccm_ev_update(u32 ev)
 int tisp_ccm_ct_update(u32 ct)
 {
 	_ct = ct;
-	if (tiz_absdiff(ct, ccm_real.ct) > ccm_real.ct_thres) {
+	if (ccm_real.force == 1 || tiz_absdiff(ct, ccm_real.ct) > ccm_real.ct_thres) {
 		jz_isp_ccm();
 		ccm_real.ct = ct;
 	}

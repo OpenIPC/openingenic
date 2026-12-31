@@ -574,6 +574,7 @@ static int tisp_start(int dev, const struct tisp_sensor_info *sensor, char *path
 	tisp_msca_ir_init(0xa2, 0, ((width & 0xffff) + 7) & 0xfff8);
 	if (tisp_event_init(TISP_MAIN))
 		ISP_ERROR("[[ %s:%d ]] event init failed!!!\n", __func__, __LINE__);
+	tisp_update_reset();
 	par->ivdc_mode = sensor->ivdc_mode;
 	if (par->day_night == 1) {
 		tisp_day_or_night_s_ctrl(dev, 1);

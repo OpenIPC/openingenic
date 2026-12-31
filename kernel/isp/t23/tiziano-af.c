@@ -352,6 +352,7 @@ int tiziano_af_init(u32 height, u32 width)
 	tiziano_af_set_hardware_param();
 	system_irq_func_set(0, AF_IRQ, af_interrupt_static);
 
+	af_set_trig = 0;	/* a new start: af_attr has no filters for a refresh */
 	memset(&af_attr, 0, sizeof(af_attr));
 	af_attr.metrics_shift = 0;
 	af_attr.delta = AFParam_Tilt[TILT_DELTA];

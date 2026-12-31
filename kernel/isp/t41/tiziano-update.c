@@ -17,11 +17,14 @@
 #include "tiziano-update.h"
 #include "tiziano-wdr.h"
 
+#define TISP_GAIN_NONE	0xffffffff
+#define TISP_EV_NONE	0
+
 /* the last values, of both devices together */
-static u64 tgain_last = 0xffffffff;
-static u64 stgain_last;
-static u64 ev_last;
-static u64 sev_last;
+static u64 tgain_last = TISP_GAIN_NONE;
+static u64 stgain_last = TISP_GAIN_NONE;
+static u64 ev_last = TISP_EV_NONE;
+static u64 sev_last = TISP_EV_NONE;
 static bool force_triger;	/* go on although nothing changed */
 
 /* a matrix of 10 fraction bits, with another saturation (256: as it is) */
@@ -169,13 +172,27 @@ int tisp_ae_ir_update(int dev, u64 ir)
 	return 0;
 }
 
+/* the modules start anew: the first values are a change for them, even if they are the last ones */
+void tisp_update_reset(void)
+{
+	tgain_last = TISP_GAIN_NONE;
+	stgain_last = TISP_GAIN_NONE;
+	ev_last = TISP_EV_NONE;
+	sev_last = TISP_EV_NONE;
+}
+
 void tisp_bypass_update(int dev)
 {
 	force_triger = true;
-	tisp_long_ev_update(dev, ev_last);
-	tisp_long_tgain_update(dev, tgain_last);
+	/* before the first frame there is nothing to tell */
+	if (ev_last != TISP_EV_NONE)
+		tisp_long_ev_update(dev, ev_last);
+	if (tgain_last != TISP_GAIN_NONE)
+		tisp_long_tgain_update(dev, tgain_last);
 	tisp_ct_update(dev, 0);
-	tisp_short_ev_update(dev, sev_last);
-	tisp_short_tgain_update(dev, stgain_last);
+	if (sev_last != TISP_EV_NONE)
+		tisp_short_ev_update(dev, sev_last);
+	if (stgain_last != TISP_GAIN_NONE)
+		tisp_short_tgain_update(dev, stgain_last);
 	force_triger = false;
 }

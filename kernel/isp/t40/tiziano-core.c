@@ -229,7 +229,8 @@ static void tisp_long_ev_update(int dev, u64 ev)
 		TISP_BY_DEV(dev, wdr, long_ev_update, ev);
 }
 
-static u64 ev_last;		/* device 0's */
+static u64 ev_last;
+static u64 sec_ev_last;
 static u64 ev_short_last;
 static u64 sec_ev_short_last;
 
@@ -242,11 +243,12 @@ int tisp_main_long_ev_update(u64 ev)
 	return 0;
 }
 
-/* compares with the other device's exposure */
+/* the original compared with the other device's exposure */
 int tisp_sec_long_ev_update(u64 ev)
 {
-	if (ev != ev_last)
+	if (ev != sec_ev_last)
 		tisp_long_ev_update(TISP_SEC, ev);
+	sec_ev_last = ev;
 
 	return 0;
 }
@@ -986,6 +988,11 @@ static int tisp_dev_init(int dev, struct tisp_sensor_info *sensor, char *path)
 
 	if (tisp_event_init(dev))
 		ISP_ERROR("[[ %s:%d ]] event init failed!!!\n", __func__, __LINE__);
+	/* the white balance starts anew: the first exposure is a change for it, even if it is the last one */
+	if (dev == TISP_MAIN)
+		ev_last = 0;
+	else
+		sec_ev_last = 0;
 	if (sensor->day_night == 1) {
 		system_reg_write(ISP_CSC_UV_RANGE(dev), CSC_UV_GREY);
 		system_reg_write(ISP_CSC_TRIG(dev), 0xffffffff);

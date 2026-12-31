@@ -23,6 +23,9 @@ int tisp_short_ev_update(int dev, u64 ev);
 int tisp_ct_update(int dev, u64 ct);
 int tisp_ae_ir_update(int dev, u64 ir);
 
+/* forgets the last values, for a start */
+void tisp_update_reset(void);
+
 /* gives the modules the last values again, after some were turned on */
 void tisp_bypass_update(int dev);
 
