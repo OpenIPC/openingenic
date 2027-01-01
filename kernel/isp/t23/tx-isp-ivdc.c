@@ -472,6 +472,39 @@ static int ivdc_link_setup(const struct tx_isp_subdev_pad *local,
 	return 0;
 }
 
+#ifdef __INGENIC_COMPAT_H__
+/*
+ * The vendor's kernel leaves the unit's clock on and the driver does not know
+ * it.  A new kernel stops the clocks that nobody asked for.  clk_enable() may
+ * sleep there: not under a spinlock.
+ */
+static struct clk *ivdc_clk_on(struct tx_isp_subdev *sd)
+{
+	struct clk *clk = clk_get(sd->module.dev, "ivdc");
+
+	if (!IS_ERR(clk) && clk_enable(clk)) {
+		clk_put(clk);
+		clk = ERR_PTR(-EIO);
+	}
+	if (IS_ERR(clk))
+		ISP_ERROR("Failed to turn the ivdc clock on\n");
+	return clk;
+}
+
+static void ivdc_clk_off(struct clk *clk)
+{
+	if (IS_ERR_OR_NULL(clk))
+		return;
+	clk_disable(clk);
+	clk_put(clk);
+}
+#else
+#define ivdc_clk_on(sd)		NULL
+#define ivdc_clk_off(clk)	do { (void)(clk); } while (0)
+#endif
+
+static struct clk *ivdc_clk;	/* on from activate to slake */
+
 static int ivdc_activate_module(struct tx_isp_subdev *sd)
 {
 	struct tx_isp_ivdc_device *ivdc = IS_ERR_OR_NULL(sd) ? NULL : tx_isp_get_subdevdata(sd);
@@ -483,6 +516,9 @@ static int ivdc_activate_module(struct tx_isp_subdev *sd)
 	if (ivdc->state != TX_ISP_MODULE_SLAKE)
 		return 0;
 
+	ivdc_clk = ivdc_clk_on(sd);
+	if (IS_ERR(ivdc_clk))
+		return PTR_ERR(ivdc_clk);
 	private_spin_lock_irqsave(&ivdc->slock, flags);
 	ivdc->state = TX_ISP_MODULE_ACTIVATE;
 	for (i = 0; i < sd->clk_num; i++)
@@ -509,6 +545,8 @@ static int ivdc_slake_module(struct tx_isp_subdev *sd)
 	for (i = sd->clk_num - 1; i >= 0; i--)
 		private_clk_disable(sd->clks[i]);
 	private_spin_unlock_irqrestore(&ivdc->slock, flags);
+	ivdc_clk_off(ivdc_clk);
+	ivdc_clk = NULL;
 	return 0;
 }
 
@@ -541,6 +579,7 @@ static int tx_isp_ivdc_show(struct seq_file *m, void *v)
 	struct tx_isp_subdev *sd = m->private;
 	struct tx_isp_ivdc_device *ivdc = tx_isp_get_subdevdata(sd);
 	unsigned int lines;
+	struct clk *clk;
 
 	/* the clocks are the platform's to give, and it gives none */
 	if (vb_time && sd->clk_num > 2) {
@@ -571,7 +610,9 @@ static int tx_isp_ivdc_show(struct seq_file *m, void *v)
 	private_seq_printf(m, " VPU1 Half End               : %d\n", ivdc_int_count[INT_VPU1_HALF_END]);
 	private_seq_printf(m, " ISP Frame Start             : %d\n", ivdc_int_count[INT_ISP_FRM_START]);
 	private_seq_printf(m, " ISP Frame Done              : %d\n", ivdc_int_count[INT_ISP_FRM_DONE]);
+	clk = ivdc_clk_on(sd);
 	lines = tx_isp_sd_readl(sd, IVDC_MAX_DDR_LINE);
+	ivdc_clk_off(clk);
 	private_seq_printf(m, " IVDC Y Max ddr line         : %d\n", lines & 0x7fff);
 	private_seq_printf(m, " IVDC UV Max ddr line        : %d\n", lines >> 16 & 0x7fff);
 	private_seq_printf(m, " help:\n");
