@@ -17,7 +17,7 @@
  *   echo 1 > enable
  *   cat count
  * The interrupts are counted in /proc/interrupts; each is a log line too if DEBUG is defined here.
- * To use another channel change its name in timer_match (4.4) or TIMER_DRV_NAME (3.10).
+ * To use another channel change its name in timer_match (4.4 and newer) or timer_ids (3.10).
  */
 
 #include <linux/version.h>

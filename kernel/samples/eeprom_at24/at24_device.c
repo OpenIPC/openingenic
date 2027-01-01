@@ -41,7 +41,7 @@ static int __init at24_init(void)
 
 	request_module("at24");
 	if (!at24_client->dev.driver)
-		pr_warn("eeprom_at24: the kernel's at24 driver does not have the chip (CONFIG_EEPROM_AT24)\n");
+		pr_warn("eeprom_at24: no chip answers at address 0x50, or the kernel has no CONFIG_EEPROM_AT24\n");
 	return 0;
 }
 

@@ -25,8 +25,20 @@ On a chip that is not listed a sample builds nothing.
 - The modules keep the names they have in the SDK, so only one sample with the same module can be built at a time.
   `stepper_motor` and `stepper_motor2` take the place of `misc/motor`, which has the same module name.
 - Motor, timer and PWM drivers each take a timer channel: one channel serves only the driver that is loaded first. The timer
-  samples use channel 0 (T30, T31) or 3 (T23, T40, T41), `stepper_motor2` uses 3, too.
+  samples use channel 0 (T30, T31 with kernel 3.10) or 3 (all others), `stepper_motor2` uses 3, too.
 - Pins and limits are those of the SDK's examples. Change them for your board before you load a motor or display driver.
 - `slcd` needs a kernel with `CONFIG_FB`; `spi_nand` and `motor3_ms419xx` need one with SPI.
 - `spi_nand` and the MX35LF2GE4AB: this chip probably needs a plane bit in its address, which the driver does not send.
   Check that before you write to one.
+
+## Kernel 7.3
+
+All samples build there, too. Differences:
+
+- The kernel has its own drivers for three of the chips. Describe the chip in the device tree of the board and use those:
+  `rtc-pcf8563` instead of `rtc_i2c`, `at24` instead of `eeprom_at24`, `spinand` instead of `spi_nand`. The modules
+  `eeprom_at24` and `jz_spi_nand` only tell these drivers where the chip is; the sample's own code is not used.
+- `motor_i2c`, `eeprom_at24` and `rtc_i2c` need I2C bus 1, `motor3_ms419xx` and `spi_nand` need SSI0 with the driver
+  `spi-ingenic`. Both are off in the device trees: set `status = "okay"`, and for I2C the pins and `clock-frequency`.
+- A timer channel that the kernel's PWM driver uses is refused with a message.
+- `slcd` needs `CONFIG_FB` and `CONFIG_LCD_CLASS_DEVICE`.
