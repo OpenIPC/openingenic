@@ -638,7 +638,7 @@ int c2399_write(struct tx_isp_subdev *sd, unsigned short reg,
 	return ret;
 }
 
-static int c2399_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused c2399_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -700,7 +700,7 @@ static int c2399_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 	return 0;
 }
 
-static int c2399_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused c2399_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
@@ -715,7 +715,7 @@ static int c2399_set_integration_time(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int c2399_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused c2399_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 

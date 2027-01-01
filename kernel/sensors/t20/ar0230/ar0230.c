@@ -507,7 +507,7 @@ static struct tx_isp_sensor_win_setting ar0230_win_sizes[] = {
 	}
 };
 
-static enum v4l2_mbus_pixelcode ar0230_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused ar0230_mbus_code[] = {
 	V4L2_MBUS_FMT_SGRBG12_1X12,
 };
 
@@ -583,7 +583,7 @@ int ar0230_write(struct v4l2_subdev *sd, unsigned short reg,
 	return ret;
 }
 
-static int ar0230_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ar0230_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val[2];

@@ -1,9 +1,9 @@
-MODULE_NAME := sensor_ar0130_$(SOC)
+MODULE_NAME := sensor_sp2307_$(SOC)
 OUT := $(MODULE_NAME)
 
 DIR=sensors/$(SOC)
 
-SRCS := $(DIR)/ar0130/ar0130.c
+SRCS := $(DIR)/sp2307/sp2307.c
 
 OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
 

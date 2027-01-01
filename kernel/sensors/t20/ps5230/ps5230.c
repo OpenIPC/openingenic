@@ -872,7 +872,7 @@ int ps5230_write(struct v4l2_subdev *sd, unsigned char reg, unsigned char value)
 	return ret;
 }
 
-static int ps5230_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ps5230_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

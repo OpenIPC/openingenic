@@ -304,7 +304,7 @@ static struct regval_list mis2003_init_regs_1920_1080_25fps[] = {
 
 	{MIS2003_REG_END, 0x00},	/* END MARKER */
 };
-static struct regval_list mis2003_init_regs_1920_1080_15fps[] = {
+static struct regval_list __maybe_unused mis2003_init_regs_1920_1080_15fps[] = {
 	/*not avaliable for just now*/
 };
 /*
@@ -383,7 +383,7 @@ int mis2003_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int mis2003_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused mis2003_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

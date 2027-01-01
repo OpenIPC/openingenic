@@ -765,7 +765,6 @@ static int gc5603_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, v
 	}
 	switch(cmd){
 		case TX_ISP_EVENT_SENSOR_EXPO:
-			if(arg)
 				//ret = gc5603_set_expo(sd, *(int*)arg);
 			break;
 		case TX_ISP_EVENT_SENSOR_INT_TIME:

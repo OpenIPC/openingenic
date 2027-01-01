@@ -743,7 +743,7 @@ static struct tx_isp_sensor_win_setting sc3235_win_sizes[] = {
 };
 struct tx_isp_sensor_win_setting *wsize = &sc3235_win_sizes[0];
 
-static enum v4l2_mbus_pixelcode sc3235_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused sc3235_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 };
 
@@ -815,7 +815,7 @@ int sc3235_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int sc3235_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sc3235_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -917,7 +917,7 @@ static int sc3235_set_expo(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int sc3235_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused sc3235_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
@@ -938,7 +938,7 @@ static int sc3235_set_integration_time(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int sc3235_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused sc3235_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 

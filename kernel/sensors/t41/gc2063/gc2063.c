@@ -29,6 +29,10 @@
 #include <sensor-common.h>
 #include <txx-funcs.h>
 
+#ifndef fallthrough
+#define fallthrough do {} while (0)
+#endif
+
 #define GC2063_CHIP_ID_H	(0x20)
 #define GC2063_CHIP_ID_L	(0x53)
 #define GC2063_REG_END		0xff
@@ -931,6 +935,7 @@ static int gc2063_set_fps(struct tx_isp_subdev *sd, int fps)
 	case 2:
 		sclk = 39000000;
 		max_fps = TX_SENSOR_MAX_FPS_15;
+		fallthrough;
 	default:
 		ISP_ERROR("Now we do not support this framerate!!!\n");
 	}

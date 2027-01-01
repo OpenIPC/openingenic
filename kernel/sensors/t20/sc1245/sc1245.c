@@ -435,7 +435,7 @@ int sc1245_write(struct v4l2_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int sc1245_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sc1245_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
