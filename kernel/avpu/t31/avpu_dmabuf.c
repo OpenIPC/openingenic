@@ -10,6 +10,7 @@
 #include <linux/anon_inodes.h>
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include <linux/dma-resv.h>
 MODULE_IMPORT_NS("DMA_BUF");
 #endif
 

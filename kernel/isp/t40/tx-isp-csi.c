@@ -10,6 +10,7 @@
 
 #include "tx-isp-csi.h"
 #include <txx-funcs.h>
+#include "../../compat/isp-clk.h"
 
 void dump_csi_reg(struct tx_isp_csi_device *csd)
 {
@@ -406,12 +407,14 @@ static int isp_csi_show(struct seq_file *m, void *v)
 	struct tx_isp_subdev *sd = IS_ERR_OR_NULL(module) ? NULL : module_to_subdev(module);
 	struct tx_isp_csi_device *csd = IS_ERR_OR_NULL(sd) ? NULL : tx_isp_get_subdevdata(sd);
 	unsigned int err1, err2;
+	struct clk *clk;
 	int len = 0;
 
 	if(IS_ERR_OR_NULL(csd)){
 		ISP_ERROR("The parameter is invalid!\n");
 		return 0;
 	}
+	clk = isp_clk_hold("csi");
 	err1 = csi_core_read(csd, 0, ERR1);
 	err2 = csi_core_read(csd, 0, ERR2);
 	if (err1 != 0) {
@@ -426,6 +429,7 @@ static int isp_csi_show(struct seq_file *m, void *v)
 		seq_printf(m ,"0x0014 is  0x%08x\n", csi_core_read(csd, 0, PHY_STATE));
 		len += m->count;
 	}
+	isp_clk_release(clk);
 	return len;
 }
 
@@ -510,13 +514,16 @@ static int __exit tx_isp_csi_remove(struct platform_device *pdev)
 	struct tx_isp_subdev *sd = IS_ERR_OR_NULL(module) ? NULL : module_to_subdev(module);
 	struct tx_isp_csi_device *csd = IS_ERR_OR_NULL(sd) ? NULL : sd_to_csi_device(sd);
 	struct resource *res = csd->phy_res;
+	struct clk *clk;
 	int i;
 
 	dump_csd = NULL;
+	clk = isp_clk_hold("csi");
 	for (i = 0; i < CSI_CORE_NUM; i++) {
 		csi_core_write(csd, i, CSI2_RESETN, 0);
 		csi_core_write(csd, i, CSI2_RESETN, 1);
 	}
+	isp_clk_release(clk);
 	private_platform_set_drvdata(pdev, NULL);
 
 	private_iounmap(csd->phy_base);

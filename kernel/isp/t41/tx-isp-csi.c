@@ -10,6 +10,7 @@
 
 #include "tx-isp-csi.h"
 #include <txx-funcs.h>
+#include "../../compat/isp-clk.h"
 
 void dump_csi_reg(struct tx_isp_csi_device *csd)
 {
@@ -394,12 +395,14 @@ static int isp_csi_show(struct seq_file *m, void *v)
 	struct tx_isp_module *module = m->private;
 	struct tx_isp_csi_device *csd = sd_to_csd(IS_ERR_OR_NULL(module) ? NULL : module_to_subdev(module));
 	unsigned int err1, err2;
+	struct clk *clk;
 	int len = 0;
 
 	if (!csd) {
 		ISP_ERROR("The parameter is invalid!\n");
 		return 0;
 	}
+	clk = isp_clk_hold("csi");
 	err1 = csi_core_read(csd, ERR1);
 	err2 = csi_core_read(csd, ERR2);
 	if (err1 != 0) {
@@ -414,6 +417,7 @@ static int isp_csi_show(struct seq_file *m, void *v)
 		seq_printf(m, "0x0014 is  0x%08x\n", csi_core_read(csd, PHY_STATE));
 		len += m->count;
 	}
+	isp_clk_release(clk);
 	return len;
 }
 
@@ -427,6 +431,7 @@ static ssize_t isp_csi_cmd_set(struct file *file, const char __user *buffer, siz
 	struct tx_isp_csi_device *csd = sd_to_csd(IS_ERR_OR_NULL(module) ? NULL : module_to_subdev(module));
 	ssize_t ret = count;
 	char *buf = csi_cmd_buf;
+	struct clk *clk;
 
 	if (!csd) {
 		seq_printf(m, "Can't ops the node!\n");
@@ -441,10 +446,12 @@ static ssize_t isp_csi_cmd_set(struct file *file, const char __user *buffer, siz
 		ret = -EFAULT;
 	} else if (!strncmp(buf, "reset", 5)) {
 		printk("mipi reset start ...\n");
+		clk = isp_clk_hold("csi");
 		tx_isp_stream_lock();
 		csi_set_state(csd, 0, TX_ISP_MODULE_INIT);
 		csi_phy_start(csd, 0);
 		tx_isp_stream_unlock();
+		isp_clk_release(clk);
 		printk("mipi reset end ...\n");
 	}
 	if (buf != csi_cmd_buf)
@@ -531,10 +538,13 @@ static int __exit tx_isp_csi_remove(struct platform_device *pdev)
 	struct tx_isp_subdev *sd = IS_ERR_OR_NULL(module) ? NULL : module_to_subdev(module);
 	struct tx_isp_csi_device *csd = IS_ERR_OR_NULL(sd) ? NULL : sd_to_csi_device(sd);
 	struct resource *res = csd->phy_res;
+	struct clk *clk;
 
 	dump_csd = NULL;
+	clk = isp_clk_hold("csi");
 	csi_core_write(csd, CSI2_RESETN, 0);
 	csi_core_write(csd, CSI2_RESETN, 1);
+	isp_clk_release(clk);
 	private_platform_set_drvdata(pdev, NULL);
 
 	private_iounmap(csd->phy_base);
