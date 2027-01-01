@@ -5,6 +5,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+#include <linux/irq.h>
 #include <tx-isp-common.h>
 #include "tx-isp-interrupt.h"
 
@@ -84,7 +85,12 @@ int tx_isp_request_irq(struct platform_device *pdev, struct tx_isp_irq_device *i
 		if (irq < 0)
 			break;
 
-		/* the interrupt may come at once */
+		/*
+		 * Off until the stream starts: the unit may still have an interrupt of
+		 * the time before the module was unloaded, and no handler can clear it
+		 * before the probe is through.  That was a loop for ever.
+		 */
+		irq_set_status_flags(irq, IRQ_NOAUTOEN);
 		private_spin_lock_init(&irqdev->slock[i]);
 		irqdev->enable_irq = tx_isp_enable_irq;
 		irqdev->disable_irq = tx_isp_disable_irq;
@@ -97,7 +103,6 @@ int tx_isp_request_irq(struct platform_device *pdev, struct tx_isp_irq_device *i
 			return -EINTR;
 		}
 		irqdev->irq[i] = irq;
-		tx_isp_disable_irq(irqdev, i);
 		irqdev->irq_enabled[i] = 0;
 	}
 	irqdev->irq_num = i;
