@@ -1,6 +1,8 @@
 #include <linux/debugfs.h>
 #include <linux/module.h>
 #include <tx-isp-debug.h>
+#include <tx-isp-common.h>
+#include <tx-isp-device.h>
 #include <linux/vmalloc.h>
 
 /* -------------------debugfs interface------------------- */
@@ -166,4 +168,22 @@ __must_check int private_get_driver_interface(struct jz_driver_common_interfaces
 		return -1;
 	}else
 		return 0;
+}
+
+/*
+ * One process at a time in the nodes' and /proc functions that use what a stop
+ * frees: the firmware's buffers and parameters, the sensor and its attributes.
+ * Only the entries take it, before any other mutex, never what they call; those
+ * that wait for a frame do without.
+ */
+static DEFINE_MUTEX(entry_mlock);
+
+void tx_isp_entry_lock(void)
+{
+	private_mutex_lock(&entry_mlock);
+}
+
+void tx_isp_entry_unlock(void)
+{
+	private_mutex_unlock(&entry_mlock);
 }

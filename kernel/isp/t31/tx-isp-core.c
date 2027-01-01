@@ -1,0 +1,1467 @@
+/*
+ * The T31 ISP core as a subdevice: its state, its output channels, its
+ * interrupt and the "isp-m0" entry in /proc.  The picture processing itself
+ * is in the tiziano-*.c files.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ */
+#include <linux/clk.h>
+#include <linux/kthread.h>
+#include <linux/module.h>
+#include <linux/platform_device.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
+#include <linux/slab.h>
+#include <linux/uaccess.h>
+#include <linux/workqueue.h>
+
+#include <txx-funcs.h>
+#include "include/tx-isp-common.h"
+#include "include/tx-isp-debug.h"
+#include "tx-isp-core.h"
+#include "tx-isp-core-tuning.h"
+#include "tiziano-api.h"
+
+#define TX_ISP_VERSION		"H20221206a"
+
+#define ISP_MAX_WIDTH		4096
+#define ISP_MAX_HEIGHT		4096
+
+/* registers of the interrupt block, ISP_IRQ_* bits below */
+#define ISP_IRQ_ENABLE		0x00b0
+#define ISP_IRQ_STATUS		0x00b4
+#define ISP_IRQ_CLEAR		0x00b8
+#define ISP_ERR_DETAIL		0x084c
+#define ISP_CSC_OFFSET_CLIP	0x6030	/* chroma: 0xff008080 grey, 0xff00ff00 the whole range */
+#define ISP_UPDATE		0xe0000
+#define ISP_RESET_CORE		(1 << 2)
+#define ISP_CHROMA_GREY		0xff008080
+#define ISP_CHROMA_FULL		0xff00ff00
+
+/* the output channels' buffer queues, see ISP_CH() */
+#define ISP_CH0_LINES		0x9888		/* 31:16 lines written */
+#define ISP_CH_Y_ADDR		0x16c		/* queue a buffer */
+#define ISP_CH_UV_ADDR		0x184
+#define ISP_CH_Y_DONE		0x174		/* the oldest one done */
+#define ISP_CH_DONE_STAT	0x17c		/* bit 0: none left */
+#define ISP_CH_UV_DONE		0x18c
+#define ISP_CH_DONE_BANK	0x190
+
+#define ISP_IRQ_CH_DONE(ch)	(1 << (ch))
+#define ISP_IRQ_BREAK_FRAME	(1 << 8)
+#define ISP_IRQ_OVERFLOW	(1 << 9)
+#define ISP_IRQ_FRAME_START	(1 << 12)
+#define ISP_IRQ_IP_DONE		(1 << 13)
+#define ISP_IRQ_ERRORS		0x3f8
+#define ISP_IRQ_NUM		32
+
+/* the day/night switch in steps, core->isp_daynight_switch */
+enum {
+	DAYNIGHT_SWITCH = 1,
+	DAYNIGHT_CHROMA_FULL,
+	DAYNIGHT_CHROMA_GREY,
+};
+
+/* "get_vb" of the /proc entry: the next frame's start, its end, the start after that */
+enum {
+	VB_WAIT_START = 1,
+	VB_WAIT_END,
+	VB_WAIT_NEXT,
+	VB_DONE,
+};
+
+#define ANTIFLICKER_NODES	120
+
+struct tx_isp_subdev *ispcore_sd;
+
+unsigned int isp_err3;			/* counted by the frame channels */
+int isp_ch0_pre_dequeue_time;		/* ms, 0: off */
+int isp_ch1_dequeue_delay_time;		/* ms */
+int isp_day_night_switch_drop_frame_num;
+unsigned char isp_day_night_switch_drop_frame_cnt[ISP_MAX_OUTPUT_VIDEOS];
+unsigned char isp_core_debug_type;	/* 1: the next read shows the "get_vb" result */
+struct frame_channel_buffer ch1_buf;
+int (*irq_func_cb[ISP_IRQ_NUM])(void);
+
+extern int isp_ch0_pre_dequeue_interrupt_process;	/* the frame channels' */
+extern int isp_ch0_pre_dequeue_valid_lines;
+
+static int isp_clk = 100000000;
+static bool first_into = true;
+static bool csc_switch;
+static unsigned char frame_vb_measure;
+static struct timeval tv_frame_start, tv_frame_end, tv_frame_start_next;
+static unsigned int isp_err, isp_overflow, isp_breakfrm;
+static unsigned int isp_ip_frm_done, isp_ch0_frm_done;
+
+static struct frame_channel_format isp_output_fmt[] = {
+	{ "YUV 4:2:0 semi planar, Y/CbCr", V4L2_PIX_FMT_NV12, 12 },
+	{ "YUV 4:2:0 semi planar, Y/CrCb", V4L2_PIX_FMT_NV21, 12 },
+	{ "YUV 4:2:2 packed, YCbYCr", V4L2_PIX_FMT_YUYV, 16 },
+	{ "YUV 4:2:2 packed, CbYCrY", V4L2_PIX_FMT_UYVY, 16 },
+	{ "YUV 4:4:4 packed, YCbCr", V4L2_PIX_FMT_YUV444, 32 },
+	{ "RGB565, RGB-5-6-5", V4L2_PIX_FMT_RGB565, 16 },
+	{ "BGR24, RGB-8-8-8-3", V4L2_PIX_FMT_BGR24, 24 },
+	{ "BGR32, RGB-8-8-8-4", V4L2_PIX_FMT_BGR32, 32 },
+	{ "RGB101010, RGB-10-10-10", V4L2_PIX_FMT_RGB310, 32 },
+	{ "undetermine", 0, 0 },
+};
+
+/*
+ * The pattern of a sensor's media bus format: 0 to 3 RGGB, BGGR, GRBG, GBRG,
+ * 4 to 19 the ones with infrared, 20 YUV.
+ */
+#define BAYER_YUV	20
+#define MBUS_BAYER	0x3001
+#define MBUS_RGBIR	0x3100		/* and 0x3200, 0x3300: 8, 10 and 12 bits */
+#define RGBIR_NUM	16
+
+static const signed char mbus_bayer[] = {
+	1, 2, 1, 1, 1, 1, 1, 1, 2, 2, 1, 3, 0, 3, 0, 3, 2, 0, 3, 0,
+};
+
+static int mbus_to_pattern(unsigned int code)
+{
+	if (code == V4L2_MBUS_FMT_YUYV8_1X16)
+		return BAYER_YUV;
+	if (code >= MBUS_BAYER && code < MBUS_BAYER + ARRAY_SIZE(mbus_bayer))
+		return mbus_bayer[code - MBUS_BAYER];
+	if (code >= MBUS_RGBIR && code < MBUS_RGBIR + 0x300 && (code & 0xff) < RGBIR_NUM)
+		return 4 + (code & 0xff);
+	return -EINVAL;
+}
+
+/* sensors: calls to all of the core's submodules */
+
+static int ispcore_sensor_ops_release_all_sensor(struct tx_isp_subdev *sd)
+{
+	int ret = 0;
+	int i;
+
+	for (i = 0; i < TX_ISP_ENTITY_ENUM_MAX_DEPTH; i++) {
+		if (!sd->module.submods[i])
+			continue;
+		ret = tx_isp_subdev_call(module_to_subdev(sd->module.submods[i]), sensor,
+					 release_all_sensor);
+		if (ret && ret != -ENOIOCTLCMD)
+			break;
+	}
+	return ret == -ENOIOCTLCMD ? 0 : ret;
+}
+
+static int ispcore_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, void *arg)
+{
+	int ret = 0;
+	int i;
+
+	for (i = 0; i < TX_ISP_ENTITY_ENUM_MAX_DEPTH; i++) {
+		if (!sd->module.submods[i])
+			continue;
+		ret = tx_isp_subdev_call(module_to_subdev(sd->module.submods[i]), sensor,
+					 ioctl, cmd, arg);
+		if (ret && ret != -ENOIOCTLCMD)
+			break;
+	}
+	return ret == -ENOIOCTLCMD ? 0 : ret;
+}
+
+/* tx_isp_i2c_msg to sensor event */
+static const unsigned int i2c_msg_event[TX_ISP_I2C_SET_BUTTON] = {
+	[TX_ISP_I2C_SET_AGAIN] = TX_ISP_EVENT_SENSOR_AGAIN,
+	[TX_ISP_I2C_SET_AGAIN_SHORT] = TX_ISP_EVENT_SENSOR_AGAIN_SHORT,
+	[TX_ISP_I2C_SET_DGAIN] = TX_ISP_EVENT_SENSOR_DGAIN,
+	[TX_ISP_I2C_SET_INTEGRATION] = TX_ISP_EVENT_SENSOR_INT_TIME,
+	[TX_ISP_I2C_SET_INTEGRATION_SHORT] = TX_ISP_EVENT_SENSOR_INT_TIME_SHORT,
+	[TX_ISP_I2C_SET_VFLIP] = TX_ISP_EVENT_SENSOR_VFLIP,
+	[TX_ISP_I2C_SET_EXPO] = TX_ISP_EVENT_SENSOR_EXPO,
+};
+
+/* pass the exposure on to the sensor */
+static void ispcore_send_i2c_msg(struct tx_isp_core_device *core, int i)
+{
+	struct tx_isp_i2c_msg *msg = &core->i2c_msgs[i];
+	unsigned int value = msg->value;
+
+	ispcore_sensor_ops_ioctl(&core->sd, i2c_msg_event[i], &value);
+	msg->flag = 0;
+}
+
+/* sensors with "expo_fs" get it at the frame's start, others in the interrupt thread */
+void ispcore_irq_fs_work(struct work_struct *work)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(ispcore_sd);
+	int i;
+
+	if (!core->vin.attr)	/* the sensor was released */
+		return;
+	for (i = 0; i < ARRAY_SIZE(core->i2c_msgs); i++)
+		if (core->i2c_msgs[i].flag && i != TX_ISP_I2C_SET_VFLIP &&
+		    core->vin.attr->expo_fs == 1)
+			ispcore_send_i2c_msg(core, i);
+}
+
+static irqreturn_t ispcore_irq_thread_handle(struct tx_isp_subdev *sd, void *data)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(sd);
+	int arg = 0;
+	int i;
+
+	tx_isp_subdev_call(sd, sensor, ioctl, TX_ISP_EVENT_SENSOR_LOGIC, &arg);
+
+	for (i = 0; i < ARRAY_SIZE(core->i2c_msgs); i++) {
+		struct tx_isp_i2c_msg *msg = &core->i2c_msgs[i];
+
+		if (!msg->flag)
+			continue;
+		if (i == TX_ISP_I2C_SET_VFLIP) {
+			tx_isp_subdev_call(sd, sensor, ioctl, TX_ISP_EVENT_SENSOR_VFLIP, &msg->value);
+			msg->flag = 0;
+		} else if (!core->vin.attr->expo_fs) {
+			ispcore_send_i2c_msg(core, i);
+		}
+	}
+	return 0;
+}
+
+/* early and late buffers */
+
+static void isp_sleep_ms(long secs, unsigned long nsecs)
+{
+	ktime_t timeout = private_ktime_set(secs, nsecs);
+
+	private_set_current_state(TASK_UNINTERRUPTIBLE);
+	private_schedule_hrtimeout(&timeout, HRTIMER_MODE_REL);
+}
+
+/*
+ * isp_ch0_pre_dequeue_time after the frame's start: tell channel 0 how many
+ * lines of the picture there are.
+ */
+void isp_pre_frame_dequeue(struct work_struct *work)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(ispcore_sd);
+	struct frame_channel_buffer buf = { .pre_dequeue = 1 };
+
+	isp_sleep_ms(isp_ch0_pre_dequeue_time / 1000,
+		     isp_ch0_pre_dequeue_time % 1000 * 1000000);
+	buf.lines = core->vin.vi_max_height << 16 |
+		    tx_isp_sd_readl(ispcore_sd, ISP_CH0_LINES) >> 16;
+	tx_isp_send_event_to_remote(core->chans[ISP_FR_VIDEO_CHANNEL].pad,
+				    TX_ISP_EVENT_FRAME_CHAN_DQUEUE_BUFFER, &buf);
+}
+
+/* channel 1's buffer is given back isp_ch1_dequeue_delay_time after it is done */
+void isp_ch1_frame_dequeue_delay(struct work_struct *work)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(ispcore_sd);
+
+	isp_sleep_ms(isp_ch1_dequeue_delay_time / 1000, isp_ch1_dequeue_delay_time * 1000000);
+	tx_isp_send_event_to_remote(core->chans[ISP_DS1_VIDEO_CHANNEL].pad,
+				    TX_ISP_EVENT_FRAME_CHAN_DQUEUE_BUFFER, &ch1_buf);
+}
+
+DECLARE_WORK(fs_work, ispcore_irq_fs_work);
+DECLARE_WORK(ch1_frame_dequeue_delay, isp_ch1_frame_dequeue_delay);
+DECLARE_WORK(pre_frame_dequeue, isp_pre_frame_dequeue);
+
+/* registers */
+
+int system_reg_write(unsigned int reg, unsigned int value)
+{
+	tx_isp_sd_writel(ispcore_sd, reg, value);
+	return 0;
+}
+
+unsigned int system_reg_read(unsigned int reg)
+{
+	return tx_isp_sd_readl(ispcore_sd, reg);
+}
+
+int system_irq_func_set(int irq, void *func)
+{
+	irq_func_cb[irq] = func;
+	return 0;
+}
+
+int mbus_to_bayer_write(unsigned int code)
+{
+	int pattern = mbus_to_pattern(code);
+
+	if (pattern < 0 || pattern > 3) {
+		ISP_ERROR("%s[%d] the format(0x%08x) of input couldn't be handled!\n",
+			  __func__, __LINE__, code);
+		return 0;
+	}
+	system_reg_write(ISP_BAYER, pattern);
+	return 0;
+}
+
+/* called by the frame channels' debug node */
+void dump_msca_regs(void)
+{
+}
+
+/* reset the processing after an overflow or a short frame */
+static void exception_handle(void)
+{
+	unsigned int reset;
+
+	system_reg_write(ISP_STOP_REQ, system_reg_read(ISP_STOP_REQ) | 1);
+	system_reg_write(ISP_UPDATE, 4);
+	while (!(system_reg_read(ISP_STOP_ACK) & 1))
+		;
+	reset = system_reg_read(ISP_RESET);
+	system_reg_write(ISP_RESET, reset | ISP_RESET_CORE);
+	system_reg_write(ISP_RESET, reset & ~ISP_RESET_CORE);
+	system_reg_write(ISP_START, 1);
+	system_reg_write(ISP_UPDATE, 1);
+}
+
+void tx_isp_enable_irq(struct tx_isp_subdev *sd)
+{
+	struct tx_isp_irq_device *irqdev = &sd->irqdev;
+	unsigned long flags = 0;
+
+	private_spin_lock_irqsave(&irqdev->slock, flags);
+	if (irqdev->enable_irq)
+		irqdev->enable_irq(irqdev);
+	private_spin_unlock_irqrestore(&irqdev->slock, flags);
+}
+
+void tx_isp_disable_irq(struct tx_isp_subdev *sd)
+{
+	struct tx_isp_irq_device *irqdev = &sd->irqdev;
+	unsigned long flags = 0;
+
+	private_spin_lock_irqsave(&irqdev->slock, flags);
+	if (irqdev->disable_irq)
+		irqdev->disable_irq(irqdev);
+	private_spin_unlock_irqrestore(&irqdev->slock, flags);
+	synchronize_irq(irqdev->irq);	/* the thread may still run; was waited for under the lock */
+}
+
+/* the interrupt */
+
+/* give the frame channel all buffers that are done */
+static void ispcore_channel_done(struct tx_isp_subdev *sd, int index)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(sd);
+	struct tx_isp_subdev_pad *pad = core->chans[index].pad;
+
+	while (!(tx_isp_sd_readl(sd, ISP_CH(index, ISP_CH_DONE_STAT)) & 1)) {
+		struct frame_channel_buffer buf = {
+			.addr = tx_isp_sd_readl(sd, ISP_CH(index, ISP_CH_Y_DONE)),
+			.priv = tx_isp_sd_readl(sd, ISP_CH(index, ISP_CH_UV_DONE)),
+			.bank_id = tx_isp_sd_readl(sd, ISP_CH(index, ISP_CH_DONE_BANK)),
+		};
+
+		if (index == ISP_FR_VIDEO_CHANNEL)
+			buf.lines = core->vin.vi_max_height << 16 |
+				    tx_isp_sd_readl(ispcore_sd, ISP_CH0_LINES) >> 16;
+		if (index == ISP_DS1_VIDEO_CHANNEL && isp_ch1_dequeue_delay_time) {
+			ch1_buf = buf;
+			private_schedule_work(&ch1_frame_dequeue_delay);
+		} else {
+			tx_isp_send_event_to_remote(pad, TX_ISP_EVENT_FRAME_CHAN_DQUEUE_BUFFER, &buf);
+		}
+	}
+}
+
+/*
+ * Settings that change between two frames.  With a switch to night the chroma
+ * goes off at once, with one to day it comes back a frame later, when the new
+ * settings are in use.
+ */
+static void ispcore_frame_settings(struct tx_isp_core_device *core)
+{
+	struct isp_core_tuning_driver *tuning = core->tuning;
+	int i;
+
+	if (tuning)
+		tuning->event(tuning, TX_ISP_EVENT_CORE_FRAME_DONE, NULL);
+
+	if (csc_switch) {
+		if (tuning && !tuning->ctrls.day_night)
+			system_reg_write(ISP_CSC_OFFSET_CLIP, ISP_CHROMA_FULL);
+		csc_switch = false;
+	}
+
+	switch (core->isp_daynight_switch) {
+	case DAYNIGHT_SWITCH:
+		for (i = 0; i < ARRAY_SIZE(isp_day_night_switch_drop_frame_cnt); i++)
+			isp_day_night_switch_drop_frame_cnt[i] = isp_day_night_switch_drop_frame_num;
+		if (tuning) {
+			if (tuning->ctrls.day_night == 1)
+				system_reg_write(ISP_CSC_OFFSET_CLIP, ISP_CHROMA_GREY);
+			tuning->event(tuning, TX_ISP_EVENT_CORE_DAY_NIGHT, NULL);
+		}
+		csc_switch = true;
+		break;
+	case DAYNIGHT_CHROMA_FULL:
+		system_reg_write(ISP_CSC_OFFSET_CLIP, ISP_CHROMA_FULL);
+		break;
+	case DAYNIGHT_CHROMA_GREY:
+		system_reg_write(ISP_CSC_OFFSET_CLIP, ISP_CHROMA_GREY);
+		break;
+	default:
+		goto flip;
+	}
+	core->isp_daynight_switch = 0;
+
+flip:
+	/* the sensor flipped its picture, and with it the pattern */
+	if (core->vin.shvflip == 1 && core->vin.mbus_change == 1) {
+		mbus_to_bayer_write(core->vin.mbus.code);
+		core->vin.mbus_change = 0;
+	}
+	if (first_into) {
+		tisp_top_sel();
+		first_into = false;
+	}
+}
+
+static irqreturn_t ispcore_interrupt_service_routine(struct tx_isp_subdev *sd, u32 status, bool *handled)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(sd);
+	irqreturn_t ret = IRQ_HANDLED;
+	int i;
+
+	status = tx_isp_sd_readl(sd, ISP_IRQ_STATUS);
+	tx_isp_sd_writel(sd, ISP_IRQ_CLEAR, status);
+	if (status & ISP_IRQ_ERRORS) {
+		ISP_WARNING("ispcore: irq-status 0x%08x, err is 0x%x,0x%x,084c is 0x%x\n",
+			    status, status & ISP_IRQ_ERRORS, ISP_IRQ_ERRORS,
+			    tx_isp_sd_readl(sd, ISP_ERR_DETAIL));
+		isp_err++;
+	}
+	if (core->bypass == 1)
+		return IRQ_HANDLED;
+
+	if (status & ISP_IRQ_FRAME_START)
+		private_schedule_work(&fs_work);
+
+	if (status & ISP_IRQ_OVERFLOW) {
+		if (core->wdr_en)
+			exception_handle();
+		isp_overflow++;
+	}
+	if (status & ISP_IRQ_BREAK_FRAME) {
+		if (core->wdr_en)
+			exception_handle();
+		isp_breakfrm++;
+	}
+
+	if (status & ISP_IRQ_FRAME_START) {
+		if (frame_vb_measure == VB_WAIT_START) {
+			private_do_gettimeofday(&tv_frame_start);
+			frame_vb_measure = VB_WAIT_END;
+		}
+		if (frame_vb_measure == VB_WAIT_NEXT) {
+			private_do_gettimeofday(&tv_frame_start_next);
+			frame_vb_measure = VB_DONE;
+		}
+		if (isp_ch0_pre_dequeue_time)
+			private_schedule_work(&pre_frame_dequeue);
+	}
+	if (status & ISP_IRQ_IP_DONE)
+		isp_ip_frm_done++;
+
+	if (status & ISP_IRQ_CH_DONE(ISP_FR_VIDEO_CHANNEL)) {
+		isp_ch0_frm_done++;
+		if (frame_vb_measure == VB_WAIT_END) {
+			private_do_gettimeofday(&tv_frame_end);
+			frame_vb_measure = VB_WAIT_NEXT;
+		}
+		ispcore_channel_done(sd, ISP_FR_VIDEO_CHANNEL);
+		ispcore_frame_settings(core);
+	}
+	if (status & ISP_IRQ_CH_DONE(ISP_DS1_VIDEO_CHANNEL))
+		ispcore_channel_done(sd, ISP_DS1_VIDEO_CHANNEL);
+	if (status & ISP_IRQ_CH_DONE(ISP_DS2_VIDEO_CHANNEL))
+		ispcore_channel_done(sd, ISP_DS2_VIDEO_CHANNEL);
+
+	/* the statistics; one of them may ask for the thread */
+	for (i = 0; i < ISP_IRQ_NUM; i++) {
+		if (status & (1 << i) && irq_func_cb[i]) {
+			int r = irq_func_cb[i]();
+
+			if (r != IRQ_HANDLED)
+				ret = r;
+		}
+	}
+	return ret;
+}
+
+/* the output channels, as the frame channels see them */
+
+static int ispcore_frame_channel_get_fmt(struct tx_isp_subdev_pad *pad, struct frame_image_format *fmt)
+{
+	struct isp_core_output_channel *chan = pad->priv;
+	struct tx_isp_core_device *core;
+
+	if (!fmt || !chan)
+		return 0;
+
+	core = chan->priv;
+	if (core->bypass != 1) {
+		memcpy(fmt, &chan->fmt, sizeof(*fmt));
+		return 0;
+	}
+	/* the sensor's picture */
+	fmt->pix.width = chan->fmt.pix.width;
+	fmt->pix.height = chan->fmt.pix.height;
+	fmt->pix.pixelformat = V4L2_PIX_FMT_SRGGB12;
+	fmt->pix.sizeimage = fmt->pix.width * fmt->pix.height * 2;
+	fmt->crop_enable = false;
+	fmt->scaler_enable = false;
+	return 0;
+}
+
+/* give the submodules the raw pipe, or take it away; the error if one failed */
+static int ispcore_set_raw_pipe(struct tx_isp_subdev *sd, struct vic_raw_pipe *pipe)
+{
+	int i, ret;
+
+	for (i = 0; i < TX_ISP_ENTITY_ENUM_MAX_DEPTH; i++) {
+		if (!sd->module.submods[i])
+			continue;
+		ret = tx_isp_subdev_call(module_to_subdev(sd->module.submods[i]), core, ioctl,
+					 TX_ISP_EVENT_FRAME_CHAN_CREATE_PRIVATE_PIPO, pipe);
+		if (ret && ret != -ENOIOCTLCMD)
+			return ret;
+	}
+	return 0;
+}
+
+/* the VIC has filled a buffer */
+int ispcore_frame_channel_dqbuf(void *pad, struct vic_pipo_buffer *buf)
+{
+	if (pad)
+		tx_isp_send_event_to_remote(pad, TX_ISP_EVENT_FRAME_CHAN_DQUEUE_BUFFER, buf);
+	return 0;
+}
+
+static int ispcore_frame_channel_s_fmt(struct isp_core_output_channel *chan, struct frame_image_format *fmt)
+{
+	struct tx_isp_core_device *core = chan->priv;
+	struct frame_channel_format *format;
+	unsigned int height = fmt->pix.height;
+	unsigned int i;
+
+	for (i = core->contrl.fmt_start; i <= core->contrl.fmt_end; i++)
+		if (isp_output_fmt[i].fourcc == fmt->pix.pixelformat)
+			break;
+	if (i > core->contrl.fmt_end) {
+		ISP_ERROR("%s[%d] unfound the pixelformat = %d\n", __func__, __LINE__,
+			  fmt->pix.pixelformat);
+		return -EINVAL;
+	}
+	format = &isp_output_fmt[i];
+	if (format->fourcc == V4L2_PIX_FMT_NV12 || format->fourcc == V4L2_PIX_FMT_NV21)
+		height = ALIGN(height, 16);
+	fmt->pix.bytesperline = fmt->pix.width * format->depth / 8;
+	fmt->pix.sizeimage = fmt->pix.bytesperline * height;
+	fmt->pix.priv = (unsigned int)format;
+	chan->lineoffset = fmt->pix.width * (format->depth / 8);
+	return 0;
+}
+
+static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct frame_image_format *fmt)
+{
+	struct vic_raw_pipe pipe = { .dqbuf = ispcore_frame_channel_dqbuf, .priv = pad };
+	struct isp_core_output_channel *chan;
+	struct tx_isp_core_device *core;
+	struct tisp_channel_attr attr;
+	int ret;
+
+	if (IS_ERR_OR_NULL(pad) || IS_ERR_OR_NULL(pad->sd))
+		return -EINVAL;
+	core = tx_isp_get_subdevdata(pad->sd);
+	if (IS_ERR_OR_NULL(core))
+		return -EINVAL;
+
+	if (core->bypass == 1) {
+		/*
+		 * The VIC refuses while a pipe is streaming, then that one
+		 * stays as it is.  The original cleared it first, and the VIC's
+		 * interrupt could call dqbuf when it was NULL.
+		 */
+		if (ispcore_set_raw_pipe(pad->sd, &pipe) == -EBUSY)
+			return -EBUSY;
+		core->raw_pipe = pipe;
+		return 0;
+	}
+
+	ispcore_set_raw_pipe(pad->sd, NULL);
+	chan = pad->priv;
+	/* an unknown format is only reported: the picture is NV12 then */
+	ispcore_frame_channel_s_fmt(chan, fmt);
+
+	memset(&attr, 0, sizeof(attr));
+	attr.scaler_enable = fmt->scaler_enable;
+	attr.scaler_width = fmt->scaler_out_width;
+	attr.scaler_height = fmt->scaler_out_height;
+	attr.crop_enable = fmt->crop_enable;
+	attr.crop_x = fmt->crop_left;
+	attr.crop_y = fmt->crop_top;
+	attr.crop_width = fmt->crop_width;
+	attr.crop_height = fmt->crop_height;
+	attr.fcrop_enable = fmt->fcrop_enable;
+	attr.fcrop_x = fmt->fcrop_left;
+	attr.fcrop_y = fmt->fcrop_top;
+	attr.fcrop_width = fmt->fcrop_width;
+	attr.fcrop_height = fmt->fcrop_height;
+	private_mutex_lock(&tisp_fcrop_mlock);
+	if (!tisp_channel_fits_fcrop(pad->index, &attr)) {
+		private_mutex_unlock(&tisp_fcrop_mlock);
+		ISP_ERROR("channel %d, %ux%u, is too large for the fcrop\n", pad->index,
+			  attr.scaler_width, attr.scaler_height);
+		return -EINVAL;
+	}
+	ret = tisp_channel_attr_set(pad->index, &attr);
+	private_mutex_unlock(&tisp_fcrop_mlock);
+	if (ret) {
+		ISP_ERROR("%s:%d:tiziano set channel attr is error!!!\n", __func__, __LINE__);
+		return 0;
+	}
+	memcpy(&chan->fmt, fmt, sizeof(*fmt));
+	return 0;
+}
+
+/*
+ * Does this channel use the raw pipe?  "bypass" may be switched off while it
+ * streams.  The original forgot the pipe then: the DMA went on, also into
+ * buffers that were cancelled and freed.
+ */
+static bool ispcore_is_raw(struct tx_isp_core_device *core, struct tx_isp_subdev_pad *pad)
+{
+	return core->bypass == 1 || (core->raw_stream && core->raw_pipe.priv == pad);
+}
+
+static int ispcore_frame_channel_streamon(struct tx_isp_subdev_pad *pad)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(pad->sd);
+	struct isp_core_output_channel *chan = pad->priv;
+	unsigned long flags = 0;
+
+	if (core->bypass == 1) {
+		if (core->raw_pipe.s_stream) {
+			core->raw_stream = true;
+			core->raw_pipe.s_stream(core->raw_pipe.sd, 1);
+		}
+		return 0;
+	}
+	if (pad->state != TX_ISP_PADSTATE_LINKED)
+		return 0;
+
+	private_mutex_lock(&tisp_fcrop_mlock);
+	if (chan->state != TX_ISP_MODULE_RUNNING && !tisp_channel_may_start(pad->index)) {
+		private_mutex_unlock(&tisp_fcrop_mlock);
+		ISP_ERROR("channel %d is too large for the fcrop\n", pad->index);
+		return -EINVAL;
+	}
+	private_spin_lock_irqsave(&chan->slock, flags);
+	if (chan->state != TX_ISP_MODULE_RUNNING) {
+		tisp_channel_start(pad->index);
+		chan->state = TX_ISP_MODULE_RUNNING;
+		pad->state = TX_ISP_PADSTATE_STREAM;
+	}
+	private_spin_unlock_irqrestore(&chan->slock, flags);
+	private_mutex_unlock(&tisp_fcrop_mlock);
+	return 0;
+}
+
+static int ispcore_frame_channel_streamoff(struct tx_isp_subdev_pad *pad)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(pad->sd);
+	struct isp_core_output_channel *chan = pad->priv;
+	struct tx_isp_sensor_attribute *attr = core->vin.attr;	/* NULL without a sensor */
+	unsigned long flags = 0;
+	bool running;
+
+	if (ispcore_is_raw(core, pad)) {
+		if (core->raw_pipe.s_stream)
+			core->raw_pipe.s_stream(core->raw_pipe.sd, 0);
+		return 0;
+	}
+	if (pad->state != TX_ISP_PADSTATE_STREAM)
+		return 0;
+
+	private_spin_lock_irqsave(&chan->slock, flags);
+	running = chan->state == TX_ISP_MODULE_RUNNING;
+	private_spin_unlock_irqrestore(&chan->slock, flags);
+	if (!running)
+		return 0;
+
+	tisp_channel_stop(pad->index);
+	chan->state = TX_ISP_MODULE_INIT;
+	pad->state = TX_ISP_PADSTATE_LINKED;
+	memset(&chan->fmt, 0, sizeof(chan->fmt));
+	if (attr) {
+		attr->again = 0;
+		attr->integration_time = 0;
+	}
+	core->wdr_en = 0;
+	return 0;
+}
+
+static int ispcore_frame_channel_qbuf(struct tx_isp_subdev_pad *pad, struct frame_channel_buffer *buf)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(pad->sd);
+	struct isp_core_output_channel *chan = pad->priv;
+	struct frame_channel_video_buffer *video;
+	unsigned long flags = 0;
+
+	if (core->bypass == 1) {
+		if (core->raw_pipe.qbuf)
+			core->raw_pipe.qbuf(core->raw_pipe.sd, (struct vic_pipo_buffer *)buf);
+		return 0;
+	}
+	if (pad->link.flag & TX_ISP_PADLINK_LFB)
+		return 0;
+	if (!buf || !chan) {
+		ISP_ERROR("error: %s,%d, buf = %p, chan = %p\n", __func__, __LINE__, buf, chan);
+		return 0;
+	}
+
+	video = container_of(buf, struct frame_channel_video_buffer, buf);
+	video->vb.buf_state = 4;
+	private_spin_lock_irqsave(&chan->slock, flags);
+	if (chan->fmt.pix.pixelformat != V4L2_PIX_FMT_NV12) {
+		/* the lock was kept here, and the next call hung */
+		private_spin_unlock_irqrestore(&chan->slock, flags);
+		ISP_ERROR("error: %s, %d, not support this format\n", __func__, __LINE__);
+		return -1;
+	}
+	video->vb.buf_state = 5;
+	video->vb.qcnt++;
+	buf->priv = buf->addr + ALIGN(chan->fmt.pix.height, 16) * chan->fmt.pix.width;
+	tx_isp_sd_writel(pad->sd, ISP_CH(chan->index, ISP_CH_Y_ADDR), buf->addr);
+	tx_isp_sd_writel(pad->sd, ISP_CH(chan->index, ISP_CH_UV_ADDR), buf->priv);
+	private_spin_unlock_irqrestore(&chan->slock, flags);
+	return 0;
+}
+
+static int ispcore_frame_channel_freebufs(struct tx_isp_subdev_pad *pad)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(pad->sd);
+	struct isp_core_output_channel *chan = pad->priv;
+	unsigned long flags = 0;
+
+	if (ispcore_is_raw(core, pad)) {
+		core->raw_stream = false;
+		if (core->raw_pipe.clearbuf)
+			core->raw_pipe.clearbuf(core->raw_pipe.sd);
+		return 0;
+	}
+	if (pad->link.flag & TX_ISP_PADLINK_LFB || !chan)
+		return 0;
+
+	private_spin_lock_irqsave(&chan->slock, flags);
+	tisp_channel_fifo_clear(pad->index);
+	private_spin_unlock_irqrestore(&chan->slock, flags);
+	return 0;
+}
+
+static int ispcore_pad_event_handle(struct tx_isp_subdev_pad *pad, unsigned int event, void *data)
+{
+	int ret;
+
+	if (pad->type == TX_ISP_PADTYPE_UNDEFINE)
+		return 0;
+
+	switch (event) {
+	case TX_ISP_EVENT_FRAME_CHAN_GET_FMT:
+		return ispcore_frame_channel_get_fmt(pad, data);
+	case TX_ISP_EVENT_FRAME_CHAN_SET_FMT:
+		return ispcore_frame_channel_set_fmt(pad, data);
+	case TX_ISP_EVENT_FRAME_CHAN_STREAM_ON:
+		return ispcore_frame_channel_streamon(pad);
+	case TX_ISP_EVENT_FRAME_CHAN_STREAM_OFF:
+		/* it writes to the sensor's attributes */
+		private_mutex_lock(&tx_isp_sensor_lock);
+		ret = ispcore_frame_channel_streamoff(pad);
+		private_mutex_unlock(&tx_isp_sensor_lock);
+		return ret;
+	case TX_ISP_EVENT_FRAME_CHAN_QUEUE_BUFFER:
+		return ispcore_frame_channel_qbuf(pad, data);
+	case TX_ISP_EVENT_FRAME_CHAN_FREE_BUFFER:
+		return ispcore_frame_channel_freebufs(pad);
+	default:
+		return 0;
+	}
+}
+
+/* the core itself */
+
+static void ispcore_fill_sensor_info(struct tx_isp_core_device *core, struct tisp_sensor_info *info)
+{
+	struct tx_isp_sensor_attribute *attr = core->vin.attr;
+	unsigned int fps = core->vin.fps;
+
+	memset(info, 0, sizeof(*info));
+	attr->one_line_expr_in_us = (fps & 0xffff) * 1000000 / (fps >> 16) / attr->total_height;
+
+	info->width = core->vin.vi_max_width;
+	info->height = core->vin.vi_max_height;
+	/* a longer name ran over the rest of the structure */
+	strlcpy(info->name, attr->name, sizeof(info->name));
+	info->fps = fps;
+	info->max_again = attr->max_again;
+	info->max_dgain = attr->max_dgain;
+	info->again = attr->again;
+	info->dgain = attr->dgain;
+	info->min_integration_time = attr->min_integration_time;
+	info->min_integration_time_native = attr->min_integration_time_native;
+	info->max_integration_time_native = attr->max_integration_time_native;
+	info->integration_time_limit = attr->integration_time_limit;
+	info->integration_time = attr->integration_time;
+	info->total_width = attr->total_width;
+	info->total_height = attr->total_height;
+	info->max_integration_time = attr->max_integration_time;
+	info->integration_time_apply_delay = attr->integration_time_apply_delay;
+	info->again_apply_delay = attr->again_apply_delay;
+	info->dgain_apply_delay = attr->dgain_apply_delay;
+	info->one_line_expr_in_us = attr->one_line_expr_in_us;
+	info->min_integration_time_short = attr->min_integration_time_short;
+	info->max_integration_time_short = attr->max_integration_time_short;
+	info->integration_time_short = attr->integration_time_short;
+	info->max_again_short = attr->max_again_short;
+	info->again_short = attr->again_short;
+	info->wdr_en = core->wdr_en;
+}
+
+static int ispcore_sync_sensor_attr(struct tx_isp_subdev *sd, void *arg)
+{
+	struct tx_isp_core_device *core = IS_ERR_OR_NULL(sd) ? NULL : tx_isp_get_subdevdata(sd);
+	struct tisp_sensor_info info;
+
+	if (IS_ERR_OR_NULL(core)) {
+		ISP_ERROR("The parameter is invalid!\n");
+		return -EINVAL;
+	}
+	if (!arg) {
+		memset(&core->vin, 0, sizeof(core->vin));
+		return 0;
+	}
+	memcpy(&core->vin, arg, sizeof(core->vin));
+	ispcore_fill_sensor_info(core, &info);
+	tiziano_sync_sensor_attr(&info);
+	return 0;
+}
+
+static int isp_fw_process(void *data)
+{
+	while (!private_kthread_should_stop())
+		tisp_fw_process();
+	return 0;
+}
+
+static int ispcore_video_s_stream(struct tx_isp_subdev *sd, int enable)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(sd);
+	unsigned long flags = 0;
+	int ret = 0;
+	int i;
+
+	private_spin_lock_irqsave(&core->slock, flags);
+	if (core->state < TX_ISP_MODULE_INIT) {
+		private_spin_unlock_irqrestore(&core->slock, flags);
+		ISP_ERROR("%s[%d] the device hasn't been inited!\n", __func__, __LINE__);
+		return -1;
+	}
+	private_spin_unlock_irqrestore(&core->slock, flags);
+
+	core->frame_state = 0;
+	core->vflip_state = 0;
+	core->hflip_state = 0;
+	core->frame_sequeue = 0;
+
+	if (enable && core->state == TX_ISP_MODULE_INIT) {
+		core->state = TX_ISP_MODULE_RUNNING;
+	} else if (!enable && core->state == TX_ISP_MODULE_RUNNING) {
+		for (i = 0; i < core->num_chans; i++)
+			if (core->chans[i].state == TX_ISP_MODULE_RUNNING)
+				ispcore_frame_channel_streamoff(core->chans[i].pad);
+		core->state = TX_ISP_MODULE_INIT;
+	}
+
+	for (i = 0; i < TX_ISP_ENTITY_ENUM_MAX_DEPTH; i++) {
+		if (!sd->module.submods[i])
+			continue;
+		ret = tx_isp_subdev_call(module_to_subdev(sd->module.submods[i]), video, s_stream, enable);
+		if (ret && ret != -ENOIOCTLCMD)
+			break;
+	}
+
+	if (core->bypass == 1 || !enable) {
+		tx_isp_sd_writel(sd, ISP_IRQ_ENABLE, 0);
+		tx_isp_disable_irq(sd);
+	} else {
+		tx_isp_sd_writel(sd, ISP_IRQ_ENABLE, 0xffffffff);
+		tx_isp_enable_irq(sd);
+	}
+	return ret == -ENOIOCTLCMD ? 0 : ret;
+}
+
+static void ispcore_stop(struct tx_isp_core_device *core)
+{
+	if (core->state == TX_ISP_MODULE_RUNNING)
+		ispcore_video_s_stream(&core->sd, 0);
+	if (core->state == TX_ISP_MODULE_INIT) {
+		private_kthread_stop(core->process_thread);
+		core->state = TX_ISP_MODULE_DEINIT;
+	}
+	cancel_work_sync(&fs_work);	/* it uses the sensor */
+	tisp_deinit();
+	memset(&core->tuning->ctrls, 0, sizeof(core->tuning->ctrls));
+	memset(core->bin_path, 0, sizeof(core->bin_path));
+}
+
+/* the input's size and, until they are set, the output formats */
+static void ispcore_set_input(struct tx_isp_core_device *core)
+{
+	struct isp_core_input_control *contrl = &core->contrl;
+	struct frame_channel_format *format = &isp_output_fmt[contrl->fmt_end];
+	int i;
+
+	if (core->vin.mbus.width > ISP_MAX_WIDTH || core->vin.mbus.height > ISP_MAX_HEIGHT) {
+		ISP_ERROR("Sensor outputs bigger resolution than that ISP device can't deal with!\n");
+		return;
+	}
+	contrl->inwidth = core->vin.mbus.width;
+	contrl->inheight = core->vin.mbus.height;
+
+	for (i = 0; i < core->num_chans; i++) {
+		struct v4l2_pix_format *pix = &core->chans[i].fmt.pix;
+
+		if (!core->chans[i].state)
+			continue;
+		pix->width = contrl->inwidth;
+		pix->height = contrl->inheight;
+		pix->pixelformat = format->fourcc;
+		pix->bytesperline = pix->width * format->depth / 8;
+		pix->sizeimage = pix->bytesperline * pix->height;
+	}
+}
+
+static int ispcore_core_ops_init(struct tx_isp_subdev *sd, int on)
+{
+	struct tx_isp_core_device *core = IS_ERR_OR_NULL(sd) ? NULL : tx_isp_get_subdevdata(sd);
+	struct tisp_sensor_info info;
+	unsigned long flags = 0;
+	int pattern;
+	int ret;
+
+	if (IS_ERR_OR_NULL(core))
+		return -EINVAL;
+	if (core->state == TX_ISP_MODULE_SLAKE)
+		return 0;
+	if (!on) {
+		ispcore_stop(core);
+		return 0;
+	}
+
+	if (private_reset_tx_isp_module(TX_ISP_CORE_SUBDEV_ID)) {
+		ISP_ERROR("Failed to reset %s\n", sd->module.name);
+		return -EINVAL;
+	}
+	private_spin_lock_irqsave(&core->slock, flags);
+	if (core->state != TX_ISP_MODULE_DEINIT) {
+		private_spin_unlock_irqrestore(&core->slock, flags);
+		ISP_ERROR("Can't init ispcore when its state is %d \n!", core->state);
+		return -1;
+	}
+	private_spin_unlock_irqrestore(&core->slock, flags);
+
+	if (!core->vin.attr) {
+		ISP_ERROR("%s[%d] there is no sensor!\n", __func__, __LINE__);
+		return -EPERM;
+	}
+	ispcore_set_input(core);
+	pattern = mbus_to_pattern(core->vin.mbus.code);
+	if (pattern < 0) {
+		ISP_ERROR("%s[%d] the format(0x%08x) of input couldn't be handled!\n",
+			  __func__, __LINE__, core->vin.mbus.code);
+		pattern = 0;
+	}
+	ispcore_fill_sensor_info(core, &info);
+	info.bayer = pattern;
+	ret = tisp_init(&info, core->bin_path);
+	if (ret) {
+		/* the interrupt would use what is missing; this was ignored */
+		ISP_ERROR("%s[%d] Failed to init the firmware!\n", __func__, __LINE__);
+		tisp_deinit();
+		return ret;
+	}
+
+	core->process_thread = private_kthread_run(isp_fw_process, NULL, "isp_fw_process");
+	if (IS_ERR_OR_NULL(core->process_thread)) {
+		ISP_ERROR("%s[%d] kthread_run was failed!\n", __func__, __LINE__);
+		tisp_deinit();	/* the next try would lose all of it */
+		return -EINVAL;
+	}
+	core->state = TX_ISP_MODULE_INIT;
+	return 0;
+}
+
+static int ispcore_core_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, void *arg)
+{
+	int ret = 0;
+	int i;
+
+	/* the core first, then its submodules */
+	for (i = -1; i < TX_ISP_ENTITY_ENUM_MAX_DEPTH; i++) {
+		struct tx_isp_subdev *sub = sd;
+
+		if (i >= 0) {
+			if (!sd->module.submods[i])
+				continue;
+			sub = module_to_subdev(sd->module.submods[i]);
+		}
+		switch (cmd) {
+		case TX_ISP_EVENT_SUBDEV_INIT:
+			ret = tx_isp_subdev_call(sub, core, init, *(int *)arg);
+			break;
+		case TX_ISP_EVENT_SYNC_SENSOR_ATTR:
+			ret = tx_isp_subdev_call(sub, sensor, sync_sensor_attr, arg);
+			break;
+		default:
+			return 0;
+		}
+		if (ret && ret != -ENOIOCTLCMD) {
+			if (i < 0)
+				ISP_ERROR("%s %d Failed to ioctl!\n", __func__, __LINE__);
+			return ret;
+		}
+	}
+	return 0;
+}
+
+static int ispcore_link_setup(const struct tx_isp_subdev_pad *local,
+			      const struct tx_isp_subdev_pad *remote, u32 flags)
+{
+	return 0;
+}
+
+/* call a function of each submodule until one fails */
+#define ispcore_for_submods(core, func, what) do {						\
+	int _i;											\
+												\
+	for (_i = 0; _i < TX_ISP_ENTITY_ENUM_MAX_DEPTH; _i++) {					\
+		struct tx_isp_module *_m = (core)->sd.module.submods[_i];			\
+		int _ret;									\
+												\
+		if (IS_ERR_OR_NULL(_m))								\
+			continue;								\
+		_ret = tx_isp_subdev_call(module_to_subdev(_m), internal, func);		\
+		if (_ret && _ret != -ENOIOCTLCMD) {						\
+			ISP_ERROR("Failed to " what " %s\n", _m->name);				\
+			break;									\
+		}										\
+	}											\
+} while (0)
+
+/* the rate of cgu_isp, the first of the ISP's clocks */
+u32 ispcore_clk_rate(void)
+{
+	return ispcore_sd && ispcore_sd->clk_num ? private_clk_get_rate(ispcore_sd->clks[0]) : 0;
+}
+
+static int ispcore_activate_module(struct tx_isp_subdev *sd)
+{
+	struct tx_isp_core_device *core = IS_ERR_OR_NULL(sd) ? NULL : tx_isp_get_subdevdata(sd);
+	int i;
+
+	if (IS_ERR_OR_NULL(core))
+		return -EINVAL;
+	if (core->state != TX_ISP_MODULE_SLAKE)
+		return 0;
+
+	for (i = 0; i < sd->clk_num; i++) {
+		if (private_clk_get_rate(sd->clks[i]) != DUMMY_CLOCK_RATE)
+			private_clk_set_rate(sd->clks[i], isp_clk);
+		private_clk_enable(sd->clks[i]);
+	}
+	for (i = 0; i < core->num_chans; i++) {
+		if (core->chans[i].state != TX_ISP_MODULE_SLAKE) {
+			ISP_ERROR("The state of channel%d is invalid when be activated!\n", i);
+			return -1;
+		}
+		core->chans[i].state = TX_ISP_MODULE_ACTIVATE;
+	}
+	core->tuning->event(core->tuning, TX_ISP_EVENT_ACTIVATE_MODULE, NULL);
+	ispcore_for_submods(core, activate_module, "activate");
+	core->state = TX_ISP_MODULE_ACTIVATE;
+	return 0;
+}
+
+static int ispcore_slake_module(struct tx_isp_subdev *sd)
+{
+	struct tx_isp_core_device *core = IS_ERR_OR_NULL(sd) ? NULL : tx_isp_get_subdevdata(sd);
+	int i;
+
+	if (IS_ERR_OR_NULL(core))
+		return -EINVAL;
+	if (core->state == TX_ISP_MODULE_SLAKE)
+		return 0;
+
+	if (core->state > TX_ISP_MODULE_DEINIT) {
+		ISP_INFO("%s,%d: \n", __func__, __LINE__);
+		ispcore_core_ops_init(sd, 0);
+	}
+	for (i = 0; i < core->num_chans; i++)
+		core->chans[i].state = TX_ISP_MODULE_SLAKE;
+	core->tuning->event(core->tuning, TX_ISP_EVENT_SLAVE_MODULE, NULL);
+	core->state = TX_ISP_MODULE_SLAKE;
+	ispcore_for_submods(core, slake_module, "slake");
+	for (i = sd->clk_num - 1; i >= 0; i--)
+		private_clk_disable(sd->clks[i]);
+	return 0;
+}
+
+struct tx_isp_subdev_internal_ops ispcore_internal_ops = {
+	.activate_module = ispcore_activate_module,
+	.slake_module = ispcore_slake_module,
+};
+
+static struct tx_isp_subdev_core_ops ispcore_subdev_core_ops = {
+	.init = ispcore_core_ops_init,
+	.ioctl = ispcore_core_ops_ioctl,
+	.interrupt_service_routine = ispcore_interrupt_service_routine,
+	.interrupt_service_thread = ispcore_irq_thread_handle,
+};
+
+static struct tx_isp_subdev_video_ops ispcore_subdev_video_ops = {
+	.s_stream = ispcore_video_s_stream,
+	.link_setup = ispcore_link_setup,
+};
+
+static struct tx_isp_subdev_sensor_ops ispcore_sensor_ops = {
+	.release_all_sensor = ispcore_sensor_ops_release_all_sensor,
+	.sync_sensor_attr = ispcore_sync_sensor_attr,
+	.ioctl = ispcore_sensor_ops_ioctl,
+};
+
+static struct tx_isp_subdev_ops core_subdev_ops = {
+	.core = &ispcore_subdev_core_ops,
+	.video = &ispcore_subdev_video_ops,
+	.sensor = &ispcore_sensor_ops,
+	.internal = &ispcore_internal_ops,
+};
+
+/* the /proc entry */
+
+static const char *isp_pattern_name(unsigned int code)
+{
+	static const char * const bayer[] = { "RGGB", "BGGR", "GRBG", "GBRG" };
+	static const char * const rgbir[RGBIR_NUM] = {
+		"RGGB", "RGGB", "RGGB", "BIGR", "GRBI", "GBRI", "IRBG", "IBRG",
+		"RGGI", "BGGI", "GRIG", "GBIG", "GIRG", "SGIBG", "IGGR", "IGGB",
+	};
+	int pattern = mbus_to_pattern(code);
+
+	switch (code) {
+	case V4L2_MBUS_FMT_SBGGR10_2X8_PADHI_BE ... V4L2_MBUS_FMT_SBGGR10_2X8_PADLO_LE:
+	case V4L2_MBUS_FMT_SGRBG10_DPCM8_1X8:
+	case V4L2_MBUS_FMT_SBGGR10_DPCM8_1X8 ... V4L2_MBUS_FMT_SRGGB10_DPCM8_1X8:
+		pattern = -1;	/* the core takes these, but they are not listed */
+	}
+	if (pattern < 0 || pattern == BAYER_YUV)
+		return "The format of isp input is RGB or YUV422";
+	return pattern < 4 ? bayer[pattern] : rgbir[pattern - 4];
+}
+
+static const char *enable_name(bool enable)
+{
+	return enable ? "Enable" : "Disable";
+}
+
+static int isp_info_show(struct seq_file *m)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata((struct tx_isp_subdev *)m->private);
+	struct isp_core_tuning_driver *tuning = core->tuning;
+	struct tisp_wb_attr wb;
+	struct tisp_ae_min ae_min;
+	struct tisp_ev_attr ev;
+	u32 awb_start[2];
+	u32 ct = 5000;
+	u32 node_num = 0;
+	u32 *nodes;
+	int no_nodes = -1;
+	int len = 0;
+	int i;
+
+	tisp_g_awb_start(awb_start);
+	len += private_seq_printf(m, "****************** ISP INFO **********************\n");
+	/* who stops it meanwhile waits until this is done */
+	private_mutex_lock(&tx_isp_sensor_lock);
+	if (core->state < TX_ISP_MODULE_RUNNING || !core->vin.attr) {
+		private_mutex_unlock(&tx_isp_sensor_lock);
+		return len + private_seq_printf(m, "sensor doesn't work, please enable sensor\n");
+	}
+
+	nodes = private_kmalloc(ANTIFLICKER_NODES * sizeof(*nodes), GFP_KERNEL);
+	if (nodes) {
+		memset(nodes, 0, ANTIFLICKER_NODES * sizeof(*nodes));
+		no_nodes = tisp_get_antiflicker_step(nodes, &node_num);
+	}
+	tisp_g_ev_attr(&ev);
+	tisp_g_ae_min((u32 *)&ae_min);
+	tisp_g_wb_attr(&wb);
+	tisp_g_wb_ct(&ct);
+
+	len += private_seq_printf(m, "Software Version : %s\n", TX_ISP_VERSION);
+	len += private_seq_printf(m, "SENSOR NAME : %s\n", core->vin.attr->name);
+	len += private_seq_printf(m, "SENSOR OUTPUT WIDTH : %d\n", core->vin.mbus.width);
+	len += private_seq_printf(m, "SENSOR OUTPUT HEIGHT : %d\n", core->vin.mbus.height);
+	len += private_seq_printf(m, "ISP OUTPUT FPS : %d / %d\n", core->vin.fps >> 16, core->vin.fps & 0xffff);
+	len += private_seq_printf(m, "SENSOR OUTPUT RAW PATTERN : %s\n", isp_pattern_name(core->vin.mbus.code));
+	len += private_seq_printf(m, "ISP Top Value : 0x%x\n", tisp_top_read());
+	len += private_seq_printf(m, "ISP Runing Mode : %s\n", tisp_day_or_night_g_ctrl() == 1 ? "Night" : "Day");
+	len += private_seq_printf(m, "ISP Custom Mode : %s\n", enable_name(tisp_cust_mode_g_ctrl() == 1));
+	len += private_seq_printf(m, "ISP WDR Mode : %s\n", enable_name(core->wdr_en == 1));
+	len += private_seq_printf(m, "SENSOR Integration Time : %d lines\n", ev.integration_time);
+	len += private_seq_printf(m, "SENSOR Max Integration Time : %d lines\n", ev.max_integration_time);
+	len += private_seq_printf(m, "SENSOR analog gain : %d\n", ev.again_log2);
+	len += private_seq_printf(m, "MAX SENSOR analog gain : %d\n", ev.max_again_log2);
+	len += private_seq_printf(m, "SENSOR digital gain : %d\n", ev.dgain_log2);
+	len += private_seq_printf(m, "MAX SENSOR digital gain : %d\n", ev.max_dgain_log2);
+	len += private_seq_printf(m, "ISP digital gain : %d\n", ev.isp_dgain_log2);
+	len += private_seq_printf(m, "MAX ISP digital gain : %d\n", ev.max_isp_dgain_log2);
+	len += private_seq_printf(m, "ISP Tgain DB : %d\n", ev.tgain_db);
+	len += private_seq_printf(m, "ISP EV value: %d\n", ev.ev);
+	len += private_seq_printf(m, "ISP EV value log2: %d\n", ev.ev_log2);
+	len += private_seq_printf(m, "ISP EV value us: %d\n", ev.integration_time_us);
+	len += private_seq_printf(m, "ISP EV min int: %d\n", ae_min.integration_time);
+	len += private_seq_printf(m, "ISP EV min again: %d\n", ae_min.again);
+	/* no division by zero before the first statistics */
+	len += private_seq_printf(m, "ISP WB weighted rgain: %d\n", wb.stat[2] ? 0x10000 / wb.stat[2] : 0);
+	len += private_seq_printf(m, "ISP WB weighted bgain: %d\n", wb.stat[3] ? 0x10000 / wb.stat[3] : 0);
+	len += private_seq_printf(m, "ISP WB color temperature: %d\n", ct);
+	len += private_seq_printf(m, "ISP AWB Start rgain %d: bgain %d\n", awb_start[0], awb_start[1]);
+	len += private_seq_printf(m, "Saturation : %d\n", tuning->ctrls.saturation);
+	len += private_seq_printf(m, "Saturation : %d\n", tisp_get_saturation());
+	len += private_seq_printf(m, "Sharpness : %d\n", tisp_get_sharpness());
+	len += private_seq_printf(m, "Contrast : %d\n", tisp_get_contrast());
+	len += private_seq_printf(m, "Brightness : %d\n", tisp_get_brightness());
+	len += private_seq_printf(m, "Antiflicker : %d\n", tuning->ctrls.flicker);
+	len += private_seq_printf(m, "Mirror: %s, Flip: %s\n", enable_name(core->hflip_state == 1),
+				  enable_name(core->vflip_state == 1));
+	if (!no_nodes) {
+		len += private_seq_printf(m, "Antiflicker nodes: %d: step : ", node_num + 1);
+		for (i = 0; i <= node_num; i++)
+			len += private_seq_printf(m, "%d. ", nodes[i]);
+		len += private_seq_printf(m, "\n");
+	}
+	len += private_seq_printf(m, "debug : ch0 done %d,ip done %d,%d,%d,%d,%d,%d,%d\n",
+				  isp_ch0_frm_done, isp_ip_frm_done, isp_err, 0, 0, isp_err3,
+				  isp_overflow, isp_breakfrm);
+	len += private_seq_printf(m, "debug1 : %d,%d,%d\n", isp_ch0_pre_dequeue_time,
+				  isp_ch0_pre_dequeue_interrupt_process, isp_ch0_pre_dequeue_valid_lines);
+	private_mutex_unlock(&tx_isp_sensor_lock);
+	private_kfree(nodes);
+	return len;
+}
+
+static long usecs_between(const struct timeval *from, const struct timeval *to)
+{
+	return (to->tv_sec - from->tv_sec) * 1000000 + to->tv_usec - from->tv_usec;
+}
+
+static int isp_core_debug_show(struct seq_file *m, void *v)
+{
+	if (isp_core_debug_type != 1)
+		return isp_info_show(m);
+
+	isp_core_debug_type = 0;
+	if (frame_vb_measure != VB_DONE)
+		return private_seq_printf(m, "vb measure error\n");
+	return private_seq_printf(m, "frame_interival:%ld, vb:%ld\n",
+				  usecs_between(&tv_frame_start, &tv_frame_start_next),
+				  usecs_between(&tv_frame_end, &tv_frame_start_next));
+}
+
+static int dump_isp_info_open(struct inode *inode, struct file *file)
+{
+	return private_single_open_size(file, isp_core_debug_show, PDE_DATA(inode), 0x2000);
+}
+
+/* "name value": the value, if the command is this one */
+static bool isp_core_cmd_value(const char *cmd, const char *name, int *value)
+{
+	size_t len = strlen(name);
+
+	if (strncmp(cmd, name, len))
+		return false;
+	/* without a value the terminator is the end of the buffer */
+	*value = cmd[len] ? simple_strtoull(cmd + len + 1, NULL, 0) : 0;
+	return true;
+}
+
+static ssize_t isp_core_cmd_set(struct file *file, const char __user *buffer, size_t count, loff_t *f_pos)
+{
+	char *cmd = private_kmalloc(count + 1, GFP_KERNEL);
+
+	if (!cmd)
+		return -ENOMEM;
+	if (private_copy_from_user(cmd, buffer, count)) {
+		private_kfree(cmd);
+		return -EFAULT;
+	}
+	cmd[count] = '\0';	/* was missing */
+
+	if (!strncmp(cmd, "get_vb", 6)) {
+		isp_core_debug_type = 1;
+		frame_vb_measure = VB_WAIT_START;
+		private_msleep(200);
+	} else if (!isp_core_cmd_value(cmd, "set_ch0_pdq_time", &isp_ch0_pre_dequeue_time) &&
+		   !isp_core_cmd_value(cmd, "set_ch0_pdq_inter", &isp_ch0_pre_dequeue_interrupt_process)) {
+		isp_core_cmd_value(cmd, "set_ch0_pdq_vlines", &isp_ch0_pre_dequeue_valid_lines);
+	}
+	private_kfree(cmd);
+	return count;
+}
+
+static struct file_operations isp_info_proc_fops = {
+	.read = private_seq_read,
+	.open = dump_isp_info_open,
+	.llseek = private_seq_lseek,
+	.release = private_single_release,
+	.write = isp_core_cmd_set,
+};
+
+/* the driver */
+
+static int isp_core_output_channel_init(struct tx_isp_core_device *core)
+{
+	struct isp_core_output_channel *chans;
+	int i;
+
+	core->num_chans = core->sd.num_outpads;
+	chans = private_kmalloc(core->num_chans * sizeof(*chans), GFP_KERNEL);
+	if (!chans) {
+		ISP_ERROR("Failed to allocate output channels\n");
+		return -ENOMEM;
+	}
+	memset(chans, 0, core->num_chans * sizeof(*chans));
+
+	for (i = 0; i < core->num_chans; i++) {
+		struct isp_core_output_channel *chan = &chans[i];
+		struct tx_isp_subdev_pad *pad = &core->sd.outpads[i];
+
+		chan->index = i;
+		chan->pad = pad;
+		if (pad->type == TX_ISP_PADTYPE_UNDEFINE) {
+			chan->state = TX_ISP_MODULE_UNDEFINE;
+			continue;
+		}
+		switch (i) {
+		case ISP_FR_VIDEO_CHANNEL:
+			chan->max_width = 2624;
+			chan->max_height = 2048;
+			chan->has_crop = true;
+			break;
+		case ISP_DS1_VIDEO_CHANNEL:
+			chan->max_width = 1920;
+			chan->max_height = 1080;
+			chan->has_crop = true;
+			chan->has_scaler = true;
+			break;
+		}
+		chan->min_width = 128;
+		chan->min_height = 128;
+		chan->state = TX_ISP_MODULE_SLAKE;
+		private_spin_lock_init(&chan->slock);
+		chan->priv = core;
+		pad->event = ispcore_pad_event_handle;
+		pad->priv = chan;
+	}
+	core->chans = chans;
+	return 0;
+}
+
+static int tx_isp_core_probe(struct platform_device *pdev)
+{
+	struct tx_isp_core_device *core;
+	int clk;
+
+	core = private_kmalloc(sizeof(*core), GFP_KERNEL);
+	if (!core) {
+		ISP_ERROR("Failed to allocate the ISP core device\n");
+		return -ENOMEM;
+	}
+	memset(core, 0, sizeof(*core));
+	if (tx_isp_subdev_init(pdev, &core->sd, &core_subdev_ops)) {
+		ISP_ERROR("Failed to init isp module %s\n", pdev->name);
+		private_kfree(core);
+		return -ENOMEM;
+	}
+	private_spin_lock_init(&core->slock);
+	private_mutex_init(&core->mlock);
+	core->pdata = pdev->dev.platform_data;
+
+	if (isp_core_output_channel_init(core)) {
+		ISP_ERROR("Failed to init output channels!\n");
+		goto err_channels;
+	}
+	core->tuning = isp_core_tuning_init(&core->sd);
+	if (!core->tuning) {
+		ISP_ERROR("Failed to init tuning module!\n");
+		goto err_tuning;
+	}
+
+	core->state = TX_ISP_MODULE_SLAKE;
+	private_platform_set_drvdata(pdev, &core->sd);
+	tx_isp_set_subdevdata(&core->sd, core);
+	tx_isp_set_subdev_nodeops(&core->sd, (struct file_operations *)core->tuning->fops);
+	tx_isp_set_subdev_debugops(&core->sd, &isp_info_proc_fops);
+	ispcore_sd = &core->sd;
+	sensor_early_init(core);
+	clk = get_isp_clk();
+	if (clk)
+		isp_clk = clk;
+	return 0;
+
+err_tuning:
+	private_kfree(core->chans);
+err_channels:
+	tx_isp_subdev_deinit(&core->sd);
+	private_kfree(core);
+	return -EINVAL;
+}
+
+static int __exit tx_isp_core_remove(struct platform_device *pdev)
+{
+	struct tx_isp_core_device *core = tx_isp_get_subdevdata(private_platform_get_drvdata(pdev));
+
+	/*
+	 * Stop everything first, as long as all of it is there: stopping needs
+	 * the tuning device, the firmware's buffers and the registers.
+	 */
+	if (core->state > TX_ISP_MODULE_SLAKE)
+		ispcore_slake_module(&core->sd);
+	tisp_deinit();
+	private_platform_set_drvdata(pdev, NULL);
+	tx_isp_subdev_deinit(&core->sd);	/* the node and the interrupt */
+	cancel_work_sync(&fs_work);
+	cancel_work_sync(&pre_frame_dequeue);
+	cancel_work_sync(&ch1_frame_dequeue_delay);
+	isp_core_tuning_deinit(core->tuning);
+	sensor_early_exit();
+	ispcore_sd = NULL;
+	private_kfree(core->chans);
+	private_kfree(core);
+	return 0;
+}
+
+struct platform_driver tx_isp_core_driver = {
+	.probe = tx_isp_core_probe,
+	.remove = __exit_p(tx_isp_core_remove),
+	.driver = {
+		.name = TX_ISP_CORE_NAME,
+		.owner = THIS_MODULE,
+	},
+};

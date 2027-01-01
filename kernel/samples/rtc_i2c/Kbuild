@@ -1,0 +1,16 @@
+ifeq ($(CONFIG_SOC_T23),y)
+# Match the factory module name
+MODULE_NAME := rtc_i2c
+OUT := $(MODULE_NAME)
+
+DIR := samples/rtc_i2c
+
+SRCS := \
+  $(DIR)/rtc_bm8563.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif

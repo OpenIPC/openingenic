@@ -13,7 +13,8 @@
 typedef struct dtrng_operation {
 	struct miscdevice dtrng_dev;
 	struct resource *res;
-	int state;
+	unsigned long opened;
+	struct mutex lock;
 	void __iomem *iomem;
 	struct clk *clk;
 	struct device *dev;

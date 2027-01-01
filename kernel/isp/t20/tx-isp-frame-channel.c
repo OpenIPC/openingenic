@@ -784,7 +784,8 @@ static int frame_channel_v4l2_open(struct file *file)
 	struct isp_private_ioctl ioctl;
 	unsigned long flags;
 
-	if(atomic_read(&vdev->state) != TX_ISP_STATE_STOP){
+	/* in one step: two opens at a time both passed */
+	if(atomic_cmpxchg(&vdev->state, TX_ISP_STATE_STOP, TX_ISP_STATE_START) != TX_ISP_STATE_STOP){
 		return -EBUSY;
 	}
 
@@ -819,6 +820,7 @@ static int frame_channel_v4l2_open(struct file *file)
 	spin_unlock_irqrestore(&vdev->slock, flags);
 	return ISP_SUCCESS;
 fh_alloc_fail:
+	atomic_set(&vdev->state, TX_ISP_STATE_STOP);
 	return -ENOMEM;
 }
 

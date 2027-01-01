@@ -1,0 +1,59 @@
+# The ISP firmware, the same for T10, T20 and T30. Included by isp/$(SOC)/Kbuild.
+
+APICAL_FW_SRCS := \
+    isp/apical-fw/ae_balanced_fsm.c \
+    isp/apical-fw/ae_balanced_func.c \
+    isp/apical-fw/apical.c \
+    isp/apical-fw/apical_cmd_interface.c \
+    isp/apical-fw/apical_command_api.c \
+    isp/apical-fw/apical_command_api_impl.c \
+    isp/apical-fw/apical_connection.c \
+    isp/apical-fw/apical_event_queue.c \
+    isp/apical-fw/apical_fw.c \
+    isp/apical-fw/apical_isp.c \
+    isp/apical-fw/apical_isp_io.c \
+    isp/apical-fw/apical_loop_buf.c \
+    isp/apical-fw/apical_math.c \
+    isp/apical-fw/apical_modulation.c \
+    isp/apical-fw/apical_pbuf.c \
+    isp/apical-fw/apical_sbus.c \
+    isp/apical-fw/apical_sbus_i2c.c \
+    isp/apical-fw/apical_sbus_isp.c \
+    isp/apical-fw/apical_sbus_spi.c \
+    isp/apical-fw/apical_wdr_fs.c \
+    isp/apical-fw/awb_mesh_NBP_fsm.c \
+    isp/apical-fw/awb_mesh_NBP_func.c \
+    isp/apical-fw/cmos_fsm.c \
+    isp/apical-fw/cmos_func.c \
+    isp/apical-fw/color_matrix_fsm.c \
+    isp/apical-fw/color_matrix_func.c \
+    isp/apical-fw/crop_fsm.c \
+    isp/apical-fw/crop_func.c \
+    isp/apical-fw/defect_pixel_fsm.c \
+    isp/apical-fw/defect_pixel_func.c \
+    isp/apical-fw/dis.c \
+    isp/apical-fw/dis_filter.c \
+    isp/apical-fw/dis_fsm.c \
+    isp/apical-fw/dis_func.c \
+    isp/apical-fw/dis_gauss_lut.c \
+    isp/apical-fw/dis_gauss_method.c \
+    isp/apical-fw/dis_validation.c \
+    isp/apical-fw/flash_fsm.c \
+    isp/apical-fw/flash_func.c \
+    isp/apical-fw/general_fsm.c \
+    isp/apical-fw/general_func.c \
+    isp/apical-fw/iridix_hist_fsm.c \
+    isp/apical-fw/iridix_hist_func.c \
+    isp/apical-fw/matrix_yuv_fsm.c \
+    isp/apical-fw/matrix_yuv_func.c \
+    isp/apical-fw/noise_reduction_fsm.c \
+    isp/apical-fw/noise_reduction_func.c \
+    isp/apical-fw/param.c \
+    isp/apical-fw/sensor_fsm.c \
+    isp/apical-fw/sensor_func.c \
+    isp/apical-fw/sensor_init.c \
+    isp/apical-fw/sharpening_fsm.c \
+    isp/apical-fw/sharpening_func.c
+
+# it uses the headers of the driver around it
+ccflags-y += -I$(src)/$(DIR)/apical-isp

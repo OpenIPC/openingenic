@@ -427,12 +427,14 @@ static int tx_isp_probe(struct platform_device *pdev)
 	ispdev->revision = 20150320;
 	printk("@@@@ tx-isp-probe ok @@@@@\n");
 	return 0;
-err_req_irq:
 err_nodes:
 err_link:
 err_vin:
-	tx_isp_release_subdevs(ispdev);
 err_match:
+	/* the interrupt stayed, and the parts registered before the one that failed */
+	tx_isp_free_irq(ispdev);
+	tx_isp_release_subdevs(ispdev);
+err_req_irq:
 	media_device_unregister(&ispdev->media_dev);
 err_media_dev:
 	v4l2_device_unregister(&ispdev->v4l2_dev);

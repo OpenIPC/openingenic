@@ -1,14 +1,7 @@
-/*-----------------------------------------------------------------------------
-  This confidential and proprietary software/information may be used only
-  as authorized by a licensing agreement from Apical Limited
-
-  (C) COPYRIGHT 2011 - 2014 Apical Limited
-  ALL RIGHTS RESERVED
-
-  The entire notice above must be reproduced on all authorized
-  copies and copies may only be made to the extent permitted
-  by a licensing agreement from Apical Limited.
-  -----------------------------------------------------------------------------*/
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * (C) COPYRIGHT 2011 - 2014 Apical Limited
+ */
 #include "ApicalDefault.h"
 #include <apical-isp/apical_configuration.h>
 #include <apical-isp/apical_isp_config.h>

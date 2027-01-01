@@ -1,0 +1,2 @@
+include $(src)/sensors/t23-double/gc2053/Kbuild
+include $(src)/sensors/t23-double/gc2053s1/Kbuild

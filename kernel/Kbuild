@@ -2,8 +2,15 @@ ifeq ($(SOC),)
   @echo SOC must be set
 endif
 
+# T23 has a second ISP driver, for two sensors: SOC=t23 DOUBLE=1.  Its modules have the same names as the others; a sensor
+# module works only with the ISP driver whose headers it was built with.
+ISP_DIR := $(SOC)
+ifeq ($(SOC)$(DOUBLE),t231)
+ISP_DIR := t23-double
+endif
+
 ccflags-y := -DRELEASE -DUSER_BIT_32 -DKERNEL_BIT_32 -Wno-date-time -D_GNU_SOURCE
-ccflags-y += -I$(src)/isp/$(SOC)/include
+ccflags-y += -I$(src)/isp/$(ISP_DIR)/include
 ccflags-y += -I$(src)/audio/$(SOC)/oss3/include
 
 ifeq ($(SOC),a1)
@@ -15,7 +22,18 @@ else
 include $(src)/sinfo/Kbuild
 include $(src)/gpio/Kbuild
 include $(src)/misc/sample_pwm/Kbuild
+# two of the samples for T41 build a module with this name as well
+ifeq ($(if $(CONFIG_SOC_T41),$(filter stepper_motor stepper_motor2,$(SAMPLES))),)
 include $(src)/misc/motor/Kbuild
+endif
+
+# sample drivers, only the ones that are asked for: SAMPLES="motor2 sample_timer", see samples/README.md
+ifneq ($(word 2,$(filter motor2 motor3_ms419xx motor_i2c,$(SAMPLES)))$(word 2,$(filter stepper_motor stepper_motor2,$(SAMPLES))),)
+$(error SAMPLES: two of these motor drivers have the same module name)
+endif
+ifneq ($(SAMPLES),)
+include $(patsubst %,$(src)/samples/%/Kbuild,$(SAMPLES))
+endif
 
 #### PLATFORM ####
 ifeq ($(CONFIG_SOC_T10)$(CONFIG_SOC_T20)$(CONFIG_SOC_T21)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31),y)
@@ -31,21 +49,28 @@ include $(src)/avpu/$(SOC)/Kbuild
 endif
 
 ifeq ($(CONFIG_SOC_T10)$(CONFIG_SOC_T20)$(CONFIG_SOC_T21)$(CONFIG_SOC_T23)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
-include $(src)/isp/$(SOC)/Kbuild
+include $(src)/isp/$(ISP_DIR)/Kbuild
+endif
+
+ifeq ($(CONFIG_SOC_T23)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
+include $(src)/misc/jz-aes/Kbuild
+include $(src)/misc/jz-des/Kbuild
+include $(src)/misc/jz-dtrng/Kbuild
+include $(src)/misc/jz-hash/Kbuild
+include $(src)/misc/jz-rsa/Kbuild
 endif
 
 ifeq ($(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
 include $(src)/misc/mpsys-driver/Kbuild
 include $(src)/misc/soc-nna/Kbuild
-include $(src)/misc/jz-dtrng/Kbuild
 endif
 
 #### SENSORS ####
 ifeq ($(CONFIG_SOC_T10)$(CONFIG_SOC_T20)$(CONFIG_SOC_T21)$(CONFIG_SOC_T23)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
 ifeq ($(SNS),)
-include $(src)/sensors/$(SOC)/Kbuild
+include $(src)/sensors/$(ISP_DIR)/Kbuild
 else
-include $(src)/sensors/$(SOC)/$(SNS)/Kbuild
+include $(src)/sensors/$(ISP_DIR)/$(SNS)/Kbuild
 endif
 endif
 endif

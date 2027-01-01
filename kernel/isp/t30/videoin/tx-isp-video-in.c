@@ -113,7 +113,7 @@ static long subdev_sensor_ops_register_sensor(struct tx_isp_subdev *sd, void *ar
 				private_i2c_unregister_device(client);
 		}else{
 		}
-		tx_isp_subdev_deinit(sensor_sd);
+		/* the sensor's remove() has released and freed sensor_sd: it was released again here */
 		return -EINVAL;
 	}
 
@@ -315,18 +315,30 @@ static long subdev_sensor_ops_set_input(struct tx_isp_subdev *sd, int *index)
 	sd = &sensor->sd;
 	ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
 	if(ret != ISP_SUCCESS)
-		goto err_exit;
+		goto err_undo;
 	enable = 1;
 	ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SUBDEV_INIT, &enable);
 	if(ret != ISP_SUCCESS){
 		ISP_WRANING("Failed to init the pipeline of %s.\n", sensor->attr.name);
-		goto err_init;
+		goto err_undo;
 	}
 
 	*index = ((sensor->video.vi_max_width & 0xffff) << 16) | (sensor->video.vi_max_height & 0xffff);
 
 	return ISP_SUCCESS;
-err_init:
+err_undo:
+	/*
+	 * Else the next call finds the sensor selected and does nothing.  The
+	 * caller makes a success of -ENOIOCTLCMD: the sensor stays then.
+	 */
+	if(ret != -ENOIOCTLCMD){
+		if(enable){
+			enable = 0;
+			tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SUBDEV_INIT, &enable);
+		}
+		vi->active = NULL;
+		tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, NULL);
+	}
 err_exit:
 	return ret;
 }

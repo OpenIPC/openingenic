@@ -1,0 +1,17 @@
+# Hardware timer with /dev/timer, which toggles a pin; the T23 only, the pin is one of its boards'
+ifeq ($(CONFIG_SOC_T23),y)
+# Match the factory module name
+MODULE_NAME := timer
+OUT := $(MODULE_NAME)
+
+DIR := samples/timer-t23
+
+SRCS := \
+  $(DIR)/jz_timer.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif

@@ -504,7 +504,11 @@ struct isp_image_tuning_default_ctrl {
  */
 struct frame_image_format {
 	unsigned int type;
-	struct v4l2_pix_format pix;
+	/* 48 bytes for libimp and the ISP core, as in newer kernels; 3.10 has 32 */
+	union {
+		struct v4l2_pix_format pix;
+		unsigned int pix_space[12];
+	};
 
 	/* crop */
 	bool	crop_enable;

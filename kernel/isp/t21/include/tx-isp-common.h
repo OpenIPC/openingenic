@@ -373,13 +373,28 @@ struct isp_image_tuning_default_ctrl {
 	struct v4l2_control control;
 };
 
+/*
+ * struct v4l2_pix_format as libimp has it: the kernel's grows with some
+ * versions of the compiler, and the ioctl numbers with it.
+ */
+struct frame_pix_format {
+	__u32 width;
+	__u32 height;
+	__u32 pixelformat;
+	__u32 field;		/* enum v4l2_field */
+	__u32 bytesperline;
+	__u32 sizeimage;
+	__u32 colorspace;	/* enum v4l2_colorspace */
+	__u32 priv;
+};
+
 /**
  * struct frame_image_format
  * @type:	enum v4l2_buf_type; type of the data stream
  */
 struct frame_image_format {
 	unsigned int type;
-	struct v4l2_pix_format pix;
+	struct frame_pix_format pix;
 
 	/* crop */
 	bool	crop_enable;

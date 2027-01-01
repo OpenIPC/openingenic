@@ -200,6 +200,7 @@ void tx_vic_disable_irq(int enable)
 	struct tx_isp_irq_device *irq_dev = NULL;
 	volatile unsigned int reg = 0;
 	unsigned long flags = 0;
+	bool off = false;
 
 	if(IS_ERR_OR_NULL(sd))
 		return;
@@ -211,11 +212,14 @@ void tx_vic_disable_irq(int enable)
 	tx_isp_sd_writel(sd, TX_ISP_TOP_IRQ_ENABLE, reg);
 	if(reg == 0 && dump_vsd->irq_state){
 		dump_vsd->irq_state = 0;
+		off = true;
 		if(irq_dev->disable_irq)
 			irq_dev->disable_irq(irq_dev);
 	}
 	/*private_mutex_unlock(&dump_vsd->mlock);*/
 	private_spin_unlock_irqrestore(&dump_vsd->slock, flags);
+	if (off)
+		synchronize_irq(irq_dev->irq);	/* the thread may still run; was waited for under the lock */
 }
 
 static int tx_isp_vic_start(struct tx_isp_vic_device *vsd)
@@ -577,7 +581,8 @@ static int vic_core_s_stream(struct tx_isp_subdev *sd, int enable)
 
 	if (enable) {
 		ret = tx_isp_vic_start(vd);
-		vd->state = TX_ISP_MODULE_RUNNING;
+		if(!ret)	/* else nothing was started, and the next try did nothing */
+			vd->state = TX_ISP_MODULE_RUNNING;
 		/*printk("vic------------start 0x%08x\n", tx_isp_sd_readl(sd, TX_ISP_TOP_IRQ_ENABLE));*/
 	}else {
 		/*tx_isp_vic_writel(vd, VIC_CONTROL, GLB_SAFE_RST);*/

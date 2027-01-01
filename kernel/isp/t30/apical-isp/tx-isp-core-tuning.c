@@ -3576,6 +3576,7 @@ static int isp_core_tunning_release(struct inode *inode, struct file *file)
 }
 
 static struct file_operations isp_core_tunning_fops = {
+	.owner = THIS_MODULE,	/* no rmmod while it is open: was missing */
 	.open = isp_core_tunning_open,
 	.release = isp_core_tunning_release,
 	.unlocked_ioctl = isp_core_tunning_unlocked_ioctl,

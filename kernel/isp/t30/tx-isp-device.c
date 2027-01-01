@@ -885,8 +885,17 @@ static int tx_isp_match_and_register_platforms(struct tx_isp_device_descriptor *
 				}
 #else
 				/*printk("%s %d name = %s\n", __func__, __LINE__,dev->name);*/
-				if(drv->probe)
-					drv->probe(dev);
+				if(drv->probe){
+					/*
+					 * The result was ignored: the graph used a part that
+					 * isn't there, and remove() was called for it.
+					 */
+					ret = drv->probe(dev);
+					if(ret){
+						ISP_ERROR("Failed to probe isp device(%d)\n", dev_index);
+						goto error;
+					}
+				}
 #endif
 				pform[dev_index].drv = drv;
 				break;
@@ -1160,7 +1169,7 @@ EXPORT_SYMBOL(tx_isp_subdev_init);
 void tx_isp_subdev_deinit(struct tx_isp_subdev *sd)
 {
 	struct tx_isp_module *module = &sd->module;
-	if(module->ops)
+	if(module->ops && module->miscdev.fops)	/* it may not be registered: was not checked */
 		private_misc_deregister(&module->miscdev);
 
 	isp_subdev_release_clks(sd);
@@ -1210,6 +1219,8 @@ int tx_isp_create_graph_and_nodes(struct tx_isp_device* ispdev)
 	/* Second, find widgets */
 	for(index = 0; index < ispdev->pdev_num; index++){
 		module = private_platform_get_drvdata(pdevs[index].dev);
+		if(IS_ERR_OR_NULL(module))
+			continue;
 		if(module->desc.type == TX_ISP_TYPE_WIDGET){
 			/*printk("%s %d  subdev %d, widget %d\n", __func__, __LINE__, TX_ISP_GET_ID(module->desc.parentid), TX_ISP_GET_ID(module->desc.unitid));*/
 			submodule = header->submods[TX_ISP_GET_ID(module->desc.parentid)];
@@ -1226,6 +1237,8 @@ int tx_isp_create_graph_and_nodes(struct tx_isp_device* ispdev)
 	/* Thrid, create misc device and debug node */
 	for(index = 0; index < ispdev->pdev_num; index++){
 		module = private_platform_get_drvdata(pdevs[index].dev);
+		if(IS_ERR_OR_NULL(module))
+			continue;
 		if(module->ops){
 			module->miscdev.minor = MISC_DYNAMIC_MINOR;
 			module->miscdev.name = module->name;
@@ -1234,6 +1247,7 @@ int tx_isp_create_graph_and_nodes(struct tx_isp_device* ispdev)
 			if (ret < 0) {
 				ret = -ENOENT;
 				ISP_ERROR("Failed to register tx-isp miscdev(%d.%d)!\n", module->desc.parentid, module->desc.unitid);
+				module->miscdev.fops = NULL;
 				goto failed_misc_register;
 			}
 		}
@@ -1245,14 +1259,18 @@ int tx_isp_create_graph_and_nodes(struct tx_isp_device* ispdev)
 failed_misc_register:
 	while(--index >= 0){
 		module = private_platform_get_drvdata(pdevs[index].dev);
+		if(IS_ERR_OR_NULL(module))
+			continue;
 		if(module->ops){
 			private_misc_deregister(&module->miscdev);
+			module->miscdev.fops = NULL;	/* tx_isp_subdev_deinit() did it again */
 		}
 	}
 	return ret;
 }
 
 static struct file_operations tx_isp_fops = {
+	.owner = THIS_MODULE,	/* no rmmod while it is open: was missing */
 	.open = tx_isp_open,
 	.release = tx_isp_release,
 	.unlocked_ioctl = tx_isp_unlocked_ioctl,
@@ -1315,6 +1333,7 @@ static int tx_isp_probe(struct platform_device *pdev)
 
 	ispdev->proc = jz_proc_mkdir("isp");
 	if (!ispdev->proc) {
+		ret = -ENOENT;	/* was a success, with ispdev freed */
 		ispdev->proc = NULL;
 		ISP_ERROR("Failed to create debug directory of tx-isp!\n");
 		goto failed_to_proc;

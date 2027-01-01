@@ -4,11 +4,52 @@ OUT := $(MODULE_NAME)
 DIR=isp/$(SOC)
 
 SRCS := \
+  $(DIR)/platform.c \
+  $(DIR)/tiziano-adr.c \
+  $(DIR)/tiziano-ae.c \
+  $(DIR)/tiziano-af.c \
+  $(DIR)/tiziano-api.c \
+  $(DIR)/tiziano-awb.c \
+  $(DIR)/tiziano-bcsh.c \
+  $(DIR)/tiziano-blc.c \
+  $(DIR)/tiziano-ccm.c \
+  $(DIR)/tiziano-cdns.c \
+  $(DIR)/tiziano-clm.c \
+  $(DIR)/tiziano-core.c \
+  $(DIR)/tiziano-csc.c \
+  $(DIR)/tiziano-defog.c \
+  $(DIR)/tiziano-dmsc.c \
+  $(DIR)/tiziano-dpc.c \
+  $(DIR)/tiziano-gamma.c \
+  $(DIR)/tiziano-gib.c \
+  $(DIR)/tiziano-gsm.c \
+  $(DIR)/tiziano-hldc.c \
+  $(DIR)/tiziano-lce.c \
+  $(DIR)/tiziano-lsc.c \
+  $(DIR)/tiziano-math.c \
+  $(DIR)/tiziano-mdns.c \
+  $(DIR)/tiziano-msca.c \
+  $(DIR)/tiziano-params.c \
+  $(DIR)/tiziano-sdns.c \
+  $(DIR)/tiziano-sensor.c \
+  $(DIR)/tiziano-table.c \
+  $(DIR)/tiziano-tstp.c \
+  $(DIR)/tiziano-wdr.c \
+  $(DIR)/tiziano-ydns.c \
+  $(DIR)/tiziano-ysp.c \
+  $(DIR)/tx-isp-core-tuning.c \
+  $(DIR)/tx-isp-core.c \
+  $(DIR)/tx-isp-csi.c \
+  $(DIR)/tx-isp-device.c \
+  $(DIR)/tx-isp-frame-channel.c \
   $(DIR)/tx-isp-funcs.c \
-  $(DIR)/tx-isp-module.c
+  $(DIR)/tx-isp-interrupt.c \
+  $(DIR)/tx-isp-module.c \
+  $(DIR)/tx-isp-vic.c \
+  $(DIR)/tx-isp-video-in.c \
+  $(DIR)/tx-isp-videobuf.c
 
 OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
-OBJS += $(DIR)/libt40-firmware.a
 
 $(OUT)-objs := $(OBJS)
 

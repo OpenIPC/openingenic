@@ -569,6 +569,11 @@ static long dsp_create_dma_chan(struct audio_route *route)
 		audio_err_print("%s, %d manage or pipe is NULL.\n", __func__, __LINE__);
 		return AUDIO_EPERM;
 	}
+	/* the fragments would have no size */
+	if (route->rate < 100 || !route->channel) {
+		audio_warn_print("please set the parameters first! index = %d\n", route->index);
+		return -EINVAL;
+	}
 
 	/* create fragments manage */
 	if(manage->fragments){
@@ -690,9 +695,11 @@ static long dsp_enable_amic_ai_and_aec(struct audio_dsp_device *dsp)
 		return ret;
 	}
 
+	mutex_lock(&ai_route->mlock);
 	if(ai_route->state == AUDIO_BUSY_STATE){
 		ai_route->refcnt++;
 		aec_route->refcnt++;
+		mutex_unlock(&ai_route->mlock);
 		return AUDIO_SUCCESS;
 	}
 
@@ -722,7 +729,6 @@ static long dsp_enable_amic_ai_and_aec(struct audio_dsp_device *dsp)
 	if(ret != AUDIO_SUCCESS){
 		goto out_cmd;
 	}
-	mutex_unlock(&ai_route->mlock);
 	spin_lock_irqsave(&dsp->slock, lock_flags);
 	ai_route->state = AUDIO_BUSY_STATE;
 	aec_route->state = AUDIO_BUSY_STATE;
@@ -1644,6 +1650,40 @@ out:
 
 }
 
+/*
+ * The routes that a command needs. A route has no pipe, and its mutexes are not
+ * set up, when its device was not registered: "dmic_enable" is 0 by default.
+ */
+static bool dsp_has_routes(struct audio_dsp_device *dsp, unsigned int cmd)
+{
+	switch (cmd) {
+	case AMIC_AI_SET_PARAM:
+	case AMIC_AI_ENABLE_STREAM:
+	case AMIC_AI_DISABLE_STREAM:
+	case AMIC_ENABLE_AEC:
+		return dsp->routes[AUDIO_ROUTE_AMIC_ID].pipe && dsp->routes[AUDIO_ROUTE_AEC_ID].pipe;
+	case AMIC_AI_GET_STREAM:
+		return dsp->routes[AUDIO_ROUTE_AMIC_ID].pipe;
+	case AMIC_AO_SET_PARAM:
+	case AMIC_AO_ENABLE_STREAM:
+	case AMIC_AO_DISABLE_STREAM:
+	case AMIC_AO_SYNC_STREAM:
+	case AMIC_AO_CLEAR_STREAM:
+	case AMIC_AO_SET_STREAM:
+		return dsp->routes[AUDIO_ROUTE_SPK_ID].pipe;
+	case DMIC_ENABLE_AEC:
+		return dsp->routes[AUDIO_ROUTE_DMIC_ID].pipe && dsp->routes[AUDIO_ROUTE_AMIC_ID].pipe &&
+		       dsp->routes[AUDIO_ROUTE_AEC_ID].pipe;
+	case DMIC_AI_SET_PARAM:
+	case DMIC_AI_ENABLE_STREAM:
+	case DMIC_AI_DISABLE_STREAM:
+	case DMIC_AI_GET_STREAM:
+		return dsp->routes[AUDIO_ROUTE_DMIC_ID].pipe;
+	default:
+		return true;
+	}
+}
+
 static long dsp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct miscdevice *dev = file->private_data;
@@ -1665,6 +1705,11 @@ static long dsp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		audio_warn_print("please open /dev/dsp firstly!\n");
 		return -EPERM;
 	};
+
+	if (!dsp_has_routes(dsp, cmd)) {
+		audio_warn_print("no such audio device, command 0x%x; see dmic_enable, aic_enable\n", cmd);
+		return -ENODEV;
+	}
 
 	switch (cmd) {
 		case AMIC_AI_SET_PARAM:

@@ -22,16 +22,20 @@ static void tx_isp_disable_irq(struct tx_isp_irq_device *irq_dev, int enable)
 {
 	volatile unsigned int reg = tx_isp_readl(irq_dev->base, TX_ISP_TOP_IRQ_ENABLE);
 	unsigned long flags;
+	bool off = false;
 	spin_lock_irqsave(&irq_dev->slock, flags);
 	reg &= ~enable;
 	tx_isp_writel(irq_dev->base, TX_ISP_TOP_IRQ_ENABLE, reg);
 	if(reg == 0 && irq_dev->state){
 		irq_dev->state = 0;
+		off = true;
 		refcnt--;
-		disable_irq(irq_dev->irq);
+		disable_irq_nosync(irq_dev->irq);
 //		printk("-- refcnt = %d --\n",refcnt);
 	}
 	spin_unlock_irqrestore(&irq_dev->slock, flags);
+	if (off)
+		synchronize_irq(irq_dev->irq);	/* the thread may still run; was waited for under the lock */
 }
 static void tx_isp_mask_irq(struct tx_isp_irq_device *irq_dev, int mask)
 {

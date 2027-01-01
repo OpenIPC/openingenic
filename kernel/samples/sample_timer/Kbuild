@@ -1,0 +1,17 @@
+# Hardware timer with an interrupt. The T23 has a driver of its own: timer-t23.
+ifeq ($(CONFIG_SOC_T30)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
+# Match the factory module name
+MODULE_NAME := sample_timer
+OUT := $(MODULE_NAME)
+
+DIR := samples/sample_timer
+
+SRCS := \
+  $(DIR)/sample_timer_main.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif

@@ -1,0 +1,24 @@
+# Bus monitor of the T40 and of the T41: two different units, so two drivers; the T41's for its 4.4 kernel only
+ifeq ($(CONFIG_SOC_T40),y)
+BUS_MONITOR_DIR := samples/bus_monitor/t40
+endif
+ifeq ($(CONFIG_SOC_T41)$(VERSION),y4)
+BUS_MONITOR_DIR := samples/bus_monitor/t41
+endif
+
+ifneq ($(BUS_MONITOR_DIR),)
+# Match the factory module name
+MODULE_NAME := bus_monitor
+OUT := $(MODULE_NAME)
+
+DIR := $(BUS_MONITOR_DIR)
+
+SRCS := \
+  $(DIR)/monitor.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif
