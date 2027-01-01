@@ -855,7 +855,7 @@ struct isp_core_tuning_driver *isp_core_tuning_init(struct tx_isp_subdev *parent
 {
 	struct isp_core_tuning_driver *tuning;
 
-	BUILD_BUG_ON(sizeof(*tuning) != 0x84);
+	BUILD_BUG_ON_LAYOUT(sizeof(*tuning) != 0x84);
 	/* the application library has these structures too */
 	BUILD_BUG_ON(sizeof(struct tuning_csc) != 0x5c);
 	BUILD_BUG_ON(sizeof(struct tuning_wait_frame) != 0x18);

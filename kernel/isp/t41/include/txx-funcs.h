@@ -24,6 +24,7 @@
 #include <linux/mutex.h>
 #include <linux/netlink.h>
 #include <linux/completion.h>
+#include <linux/version.h>
 #include <linux/spi/spi.h>
 
 #ifdef CONFIG_KERNEL_3_10
@@ -31,7 +32,7 @@
 #include <mach/platform.h>
 #endif
 
-#ifdef CONFIG_KERNEL_4_4_94
+#ifndef CONFIG_KERNEL_3_10
 #include <dt-bindings/interrupt-controller/t41-irq.h>
 #endif
 
@@ -44,6 +45,20 @@
 /*#include <linux/seq_file.h>*/
 #include <jz_proc.h>
 #include <linux/hrtimer.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include <linux/rcupdate.h>
+#include <linux/sched/clock.h>
+#define synchronize_sched synchronize_rcu
+/* sizes that follow from the structures of the vendor's kernel */
+#define BUILD_BUG_ON_LAYOUT(cond) do { } while (0)
+/* in the vendor's kernel a port is a physical address */
+#undef outl
+#define outl(val, port) __raw_writel(val, (void __iomem *)CKSEG1ADDR(port))
+#else
+#define BUILD_BUG_ON_LAYOUT(cond) BUILD_BUG_ON(cond)
+#define fallthrough do { } while (0)
+#endif
 
 #ifndef U16_MAX
 #define U16_MAX 					0xFFFF

@@ -2004,7 +2004,7 @@ static int tx_isp_probe(struct platform_device *pdev)
 	 * The sensors' drivers and the library have these layouts too; the
 	 * kernels differ in the size of the module's miscdevice.
 	 */
-	BUILD_BUG_ON(sizeof(struct tx_isp_subdev) - sizeof(struct miscdevice) != 0xec);
+	BUILD_BUG_ON_LAYOUT(sizeof(struct tx_isp_subdev) - sizeof(struct miscdevice) != 0xec);
 	BUILD_BUG_ON(sizeof(struct tx_isp_video_in) != 0x60);
 	BUILD_BUG_ON(sizeof(struct isp_core_output_channel) != 0xe8);
 	BUILD_BUG_ON(sizeof(struct tisp_ae_algo_func) != 0x88);

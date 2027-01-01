@@ -41,7 +41,7 @@
 #include <mach/jzsnd.h>
 #endif
 
-#ifdef CONFIG_KERNEL_4_4_94
+#ifndef CONFIG_KERNEL_3_10
 #include <dt-bindings/interrupt-controller/t41-irq.h>
 #endif
 
@@ -468,8 +468,7 @@ int private_clk_prepare_enable(struct clk *clk)
 {
 #ifdef CONFIG_KERNEL_3_10
 	return clk_enable(clk);
-#endif
-#ifdef CONFIG_KERNEL_4_4_94
+#else
 	return clk_prepare_enable(clk);
 #endif
 }
@@ -492,8 +491,7 @@ void private_clk_disable_unprepare(struct clk *clk)
 {
 #ifdef CONFIG_KERNEL_3_10
 	clk_disable(clk);
-#endif
-#ifdef CONFIG_KERNEL_4_4_94
+#else
 	clk_disable_unprepare(clk);
 #endif
 }
