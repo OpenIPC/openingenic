@@ -264,11 +264,11 @@ static int ingenic_dmic_dma_resume(struct device *dev)
 {
 	return 0;
 }
-#endif
 static const struct dev_pm_ops ingenic_dmic_dma_pm_ops = {
     .suspend = ingenic_dmic_dma_suspend,
     .resume = ingenic_dmic_dma_resume,
 };
+#endif
 
 
 struct platform_driver ingenic_dmic_dma_driver = {

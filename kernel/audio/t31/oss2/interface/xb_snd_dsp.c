@@ -54,7 +54,7 @@ static void snd_reconfig_dma(struct dsp_pipe *dp)
 	if (dp->dma_chan == NULL)
 		return;
 
-	dmaengine_slave_config(dp->dma_chan,&dp->dma_config);
+	audio_dma_config(dp);
 }
 static bool dma_chan_filter(struct dma_chan *chan, void *filter_param)
 {
@@ -72,10 +72,7 @@ static int snd_reuqest_dma(struct dsp_pipe *dp, struct device *dev)
 	dp->reservesize = PAGE_ALIGN(SND_DSP_DMA_BUFFER_SIZE);
 #endif
 
-	dp->vaddr = dma_alloc_noncoherent(dev,
-							  dp->reservesize,
-							  &dp->paddr,
-							  GFP_KERNEL | GFP_DMA);
+	dp->vaddr = audio_dma_alloc(dev, dp->reservesize, &dp->paddr);
 
 	if (dp->vaddr == NULL){
 		snd_error_print("failed to alloc dma buffer\n");
@@ -90,7 +87,7 @@ static int snd_reuqest_dma(struct dsp_pipe *dp, struct device *dev)
 	spin_lock_irqsave(&dp->pipe_lock, lock_flags);
 	dp->is_trans = false;
 	spin_unlock_irqrestore(&dp->pipe_lock, lock_flags);
-	dp->dma_chan = dma_request_channel(mask, dma_chan_filter, (void*)dp);
+	dp->dma_chan = audio_dma_request(dp, dev, mask, dma_chan_filter);
 
 	if (dp->dma_chan == NULL) {
 		ret = -ENXIO;
@@ -102,7 +99,7 @@ static int snd_reuqest_dma(struct dsp_pipe *dp, struct device *dev)
 out:
 	/* free memory */
 	if(dp->vaddr){
-		dmam_free_noncoherent(dev,
+		audio_dma_free(dev,
 				dp->reservesize,
 				dp->vaddr,
 				dp->paddr);
@@ -126,7 +123,7 @@ static void snd_release_dma(struct dsp_pipe *dp, struct device *dev)
 			/* free memory */
 			if(dp->vaddr){
 			snd_debug_print(" deinit dev = %p size = %d dp->vaddr = %p dp->paddr = 0x%08x\n", dev, dp->reservesize, dp->vaddr, dp->paddr);
-				dma_free_coherent(dev,
+				audio_dma_free_coherent(dev,
 						dp->reservesize,
 						dp->vaddr,
 						dp->paddr);
@@ -635,7 +632,7 @@ static void deinit_pipe(struct dsp_pipe *dp,struct device *dev)
 	mutex_destroy(&dp->mutex);
 #if 0
 	/* free memory */
-	dmam_free_noncoherent(dev,
+	audio_dma_free(dev,
 			      dp->reservesize,
 			      dp->vaddr,
 			      dp->paddr);
@@ -815,15 +812,9 @@ static int jz_asoc_dma_prepare_and_submit(struct dsp_pipe *dp)
 
 	memset(dp->vaddr, 0, dp->buffersize);
 	dma_sync_single_for_device(NULL, dp->paddr, dp->buffersize, DMA_TO_DEVICE);
-	dmaengine_slave_config(dp->dma_chan,&dp->dma_config);
+	audio_dma_config(dp);
 
-	desc = dp->dma_chan->device->device_prep_dma_cyclic(dp->dma_chan,
-			dp->paddr,
-			dp->buffersize,
-			dp->buffersize,
-			dp->dma_config.direction,
-			flags,
-			NULL);
+	desc = audio_dma_prep_cyclic(dp, dp->buffersize, flags);
 	if (!desc) {
 		dev_err(NULL, "cannot prepare slave dma\n");
 		return -EINVAL;
@@ -833,7 +824,7 @@ static int jz_asoc_dma_prepare_and_submit(struct dsp_pipe *dp)
 	desc->callback = snd_dma_callback;
 	desc->callback_param = (void *)dp;
 #endif
-	dmaengine_submit(desc);
+	audio_dma_submit(dp, desc, dp->buffersize);
 	return 0;
 }
 
@@ -1843,9 +1834,9 @@ long xb_snd_dsp_ioctl(struct file *file,
 	case SNDCTL_EXT_SET_AO_STREAM:
 		if(file->f_mode & FMODE_WRITE){
 			struct audio_ouput_stream stream;
-			copy_from_user(&stream, (__user void*)arg, sizeof(stream));
+			audio_copy_from_user(&stream, (__user void*)arg, sizeof(stream));
 			ret = dsp_ioctl_ao_stream(file, &stream);
-			copy_to_user((__user void*)arg, &stream, sizeof(stream));
+			audio_copy_to_user((__user void*)arg, &stream, sizeof(stream));
 		}else{
 			snd_error_print("The fd can't replay audio, please open it with O_WRONLY\n");
 			ret = -EPERM;
@@ -1854,9 +1845,9 @@ long xb_snd_dsp_ioctl(struct file *file,
 	case SNDCTL_EXT_GET_AI_STREAM:
 		if(file->f_mode & FMODE_READ){
 			struct audio_input_stream stream;
-			copy_from_user(&stream, (__user void*)arg, sizeof(stream));
+			audio_copy_from_user(&stream, (__user void*)arg, sizeof(stream));
 			ret = dsp_ioctl_ai_stream(file, &stream);
-			copy_to_user((__user void*)arg, &stream, sizeof(stream));
+			audio_copy_to_user((__user void*)arg, &stream, sizeof(stream));
 		}else{
 			snd_error_print("The fd can't record audio, please open it with O_RDONLY\n");
 			ret = -EPERM;
@@ -1866,9 +1857,9 @@ long xb_snd_dsp_ioctl(struct file *file,
 	case DMIC_GET_AI_STREAM:
 		if(file->f_mode & FMODE_READ){
 			struct dmic_stream stream;
-			copy_from_user(&stream, (__user void*)arg, sizeof(stream));
+			audio_copy_from_user(&stream, (__user void*)arg, sizeof(stream));
 			ret = dsp_ioctl_dmic_stream(file, &stream);
-			copy_to_user((__user void*)arg, &stream, sizeof(stream));
+			audio_copy_to_user((__user void*)arg, &stream, sizeof(stream));
 		} else {
 			snd_error_print("The fd can't record audio, please open it with O_RDONLY\n");
 			ret = -EPERM;
@@ -2269,7 +2260,7 @@ static inline int ai_copy_to_user(struct dsp_pipe *dp, struct task_node *node)
 #if (!defined(CONFIG_SOC_T21) && !defined(CONFIG_SOC_T31) && !defined(CONFIG_SOC_C100))
 		if(node->aec){
 			aec_frag = &dp->aecfragments[io_frag->index];
-			copy_to_user(node->aec, aec_frag->vaddr, size_inno);
+			audio_copy_to_node(node->aec, aec_frag->vaddr, size_inno);
 			memset(aec_frag->vaddr, 0, size_inno);
 			node->aec += size_inno;
 		}
@@ -2338,7 +2329,7 @@ static inline int dmic_copy_to_user(struct dsp_pipe *dp, struct task_node *node)
 		dma_sync_single_for_device(NULL, (dma_addr_t)(dmic_io_frag->paddr), dmic_io_frag->size, DMA_TO_DEVICE);
 		if(node->dmic_aec) {
 			dmic_aec_frag = &dp_dmic->aecfragments[dmic_io_frag->index];
-			copy_to_user(node->dmic_aec, dmic_aec_frag->vaddr, size_dmic/attr->channel);
+			audio_copy_to_node(node->dmic_aec, dmic_aec_frag->vaddr, size_dmic/attr->channel);
 			memset(dmic_aec_frag->vaddr, 0, size_dmic/attr->channel);
 			node->dmic_aec += size_dmic/attr->channel;
 		}
@@ -2396,16 +2387,14 @@ static void dsp_workqueue_handle(struct work_struct *work)
 	/* get living dma address */
 	if(dpi && dpi->is_trans){
 		dma_chan = dpi->dma_chan;
-		dpi_currentaddr = dma_chan->device->get_current_trans_addr(dma_chan, NULL, NULL,
-				dpi->dma_config.direction);
+		dpi_currentaddr = audio_dma_pos(dpi, dma_chan);
 		ai_current_index = ((dpi_currentaddr - dpi->paddr) / dpi->fragment_size) % dpi->fragment_cnt;
 
 #if defined(CONFIG_SOC_T21) || defined(CONFIG_SOC_T31) || defined(CONFIG_SOC_C100)
 		node = list_first_entry(&dpi->tasklist, typeof(*node), list);
 		if(node->aec){
 			dma_chan = dpi->dp_aec->dma_chan;
-			aec_currentaddr = dma_chan->device->get_current_trans_addr(dma_chan, NULL, NULL,
-					dp_aec->dma_config.direction);
+			aec_currentaddr = audio_dma_pos(dp_aec, dma_chan);
 			aec_current_index = ((aec_currentaddr - dp_aec->paddr) / dp_aec->fragment_size) % dp_aec->fragment_cnt;
 
 			/* sync the pointers of ai and aec */
@@ -2420,8 +2409,7 @@ static void dsp_workqueue_handle(struct work_struct *work)
 
 	if(dpo && dpo->is_trans){
 		dma_chan = dpo->dma_chan;
-		dpo_currentaddr = dma_chan->device->get_current_trans_addr(dma_chan, NULL, NULL,
-				dpo->dma_config.direction);
+		dpo_currentaddr = audio_dma_pos(dpo, dma_chan);
 		ao_current_index = ((dpo_currentaddr - dpo->paddr) / dpo->fragment_size) % dpo->fragment_cnt;
 	}
 
@@ -2612,16 +2600,14 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 	/* get living dma address */
 	if(dpi && dpi->is_trans){
 		dma_chan = dpi->dma_chan;
-		dpi_currentaddr = dma_chan->device->get_current_trans_addr(dma_chan, NULL, NULL,
-				dpi->dma_config.direction);
+		dpi_currentaddr = audio_dma_pos(dpi, dma_chan);
 		ai_current_index = ((dpi_currentaddr - dpi->paddr) / dpi->fragment_size) % dpi->fragment_cnt;
 
 #if defined(CONFIG_SOC_T21) || defined(CONFIG_SOC_T31) || defined(CONFIG_SOC_C100)
 		node = list_first_entry(&dpi->tasklist, typeof(*node), list);
 		if(node->aec){
 			dma_chan = dpi->dp_aec->dma_chan;
-			aec_currentaddr = dma_chan->device->get_current_trans_addr(dma_chan, NULL, NULL,
-					dp_aec->dma_config.direction);
+			aec_currentaddr = audio_dma_pos(dp_aec, dma_chan);
 			aec_current_index = ((aec_currentaddr - dp_aec->paddr) / dp_aec->fragment_size) % dp_aec->fragment_cnt;
 
 			/* sync the pointers of ai and aec */
@@ -2641,15 +2627,13 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 	if(dp_dmic && dp_dmic->is_trans) {
 		if(dp_dmic) {
 			dma_chan = dp_dmic->dma_chan;
-			dmic_currentaddr = dma_chan->device->get_current_trans_addr(dma_chan, NULL, NULL,
-				dp_dmic->dma_config.direction);
+			dmic_currentaddr = audio_dma_pos(dp_dmic, dma_chan);
 			dmic_current_index = ((dmic_currentaddr - dp_dmic->paddr) / dp_dmic->fragment_size) % dp_dmic->fragment_cnt;
 		}
 	}
 	if(dpo && dpo->is_trans){
 		dma_chan = dpo->dma_chan;
-		dpo_currentaddr = dma_chan->device->get_current_trans_addr(dma_chan, NULL, NULL,
-				dpo->dma_config.direction);
+		dpo_currentaddr = audio_dma_pos(dpo, dma_chan);
 		ao_current_index = ((dpo_currentaddr - dpo->paddr) / dpo->fragment_size) % dpo->fragment_cnt;
 	}
 	spin_unlock_irqrestore(&dp_dmic->pipe_lock, lock_flags);
@@ -3121,8 +3105,7 @@ int xb_snd_dsp_probe(struct snd_dev_data *ddata)
 #endif
 
 	atomic_set(&endpoints->timer_stopped, 1);
-	hrtimer_init(&endpoints->hr_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	endpoints->hr_timer.function = jz_asoc_hrtimer_callback;
+	audio_hrtimer_init(&endpoints->hr_timer, jz_asoc_hrtimer_callback);
 	endpoints->expires = ns_to_ktime(1000*1000*20);	// the time section is 20ms.
 
 #ifndef CONFIG_JZ_TS_DMIC
