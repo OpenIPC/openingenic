@@ -1966,6 +1966,27 @@ int register_audio_debug_ops(char *name, struct file_operations *debug_ops, void
 extern struct platform_driver audio_aic_driver;
 extern struct platform_driver ingenic_dmic_platform_driver;
 
+/* No unit came up, for example because the device tree has none: leave no /dev/dsp without anything behind it */
+static int audio_dsp_undo_probe(struct platform_device *pdev, struct audio_dsp_device *dspdev)
+{
+	struct platform_device **subdevs = pdev->dev.platform_data;
+
+	misc_deregister(&dspdev->miscdev);
+	if (aic_enable) {
+		platform_device_unregister(subdevs[0]);
+		platform_driver_unregister(&audio_aic_driver);
+	}
+	if (dmic_enable) {
+		platform_device_unregister(subdevs[1]);
+		platform_driver_unregister(&ingenic_dmic_platform_driver);
+	}
+	proc_remove(dspdev->proc);
+	platform_set_drvdata(pdev, NULL);
+	globe_dspdev = NULL;
+	kfree(dspdev);
+	return -ENODEV;
+}
+
 static int audio_dsp_probe(struct platform_device *pdev)
 {
 	struct audio_dsp_device* dspdev = NULL;
@@ -2029,6 +2050,8 @@ static int audio_dsp_probe(struct platform_device *pdev)
 	globe_dspdev = dspdev;
 	dspdev->refcnt = 0;
 	dspdev->version = AUDIO_DRIVER_VERSION;
+	if (AUDIO_NEW_KERNEL && !dspdev->routes[AUDIO_ROUTE_AMIC_ID].pipe && !dspdev->routes[AUDIO_ROUTE_DMIC_ID].pipe)
+		return audio_dsp_undo_probe(pdev, dspdev);
 	printk("@@@@ audio driver ok(version %s) @@@@@\n", dspdev->version);
 	return 0;
 
