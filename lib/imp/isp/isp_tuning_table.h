@@ -1,0 +1,111 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * The controls that do no more than hand a value or a pointer to the driver.
+ *
+ *   SET_VAL(name, cid, text)	  the argument is the value, or a pointer that
+ *				  only the driver looks at
+ *   SET_PTR(name, cid, text)	  a pointer that must not be NULL
+ *   GET_PTR(name, cid, text)	  the same, the driver writes there
+ *   GET_PTR_ANY(name, cid, text) the pointer is not looked at
+ *   GET_VAL(name, cid, text)	  the driver gives a value
+ *
+ * The text is what the message of an error has after "ioctl"; some name
+ * another function than the one that failed, as in the original.
+ *
+ * What stands before says which chips have it: ALL; T21_UP, T21, T23 and T31;
+ * NEW, T23 and T31; WDR, T31; T21; APICAL, T10, T20 and T30; T10_T20. With two sensors there is the function
+ * name_Sec for the second one too, but not for those with _ONE.
+ */
+ALL(SET_VAL, IMP_ISP_Tuning_SetGamma, 0x0800002b, "  IMAGE_TUNING_CID_GAMMA_ATTR!")
+ALL(GET_PTR_ANY, IMP_ISP_Tuning_GetGamma, 0x0800002b, "  IMAGE_TUNING_CID_GAMMA_ATTR!")
+
+/* white balance */
+ALL(SET_PTR, IMP_ISP_Tuning_SetWB, 0x08000004, "  IMAGE_TUNING_CID_WB_ATTR!")
+ALL(GET_PTR, IMP_ISP_Tuning_GetWB, 0x08000004, "  IMAGE_TUNING_CID_WB_ATTR!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetWB_ALGO, 0x0800000c, "  IMAGE_TUNING_CID_WB_ATTR!")
+ALL(SET_PTR, IMP_ISP_Tuning_Awb_SetRgbCoefft, CID_RGB_COEFFT, "  IMAGE_TUNING_CID_AWB_CWF_SHIFT failed!")
+ALL(SET_PTR, IMP_ISP_Tuning_SetAwbWeight, 0x08000006, "  IMAGE_TUNING_CID_AWB_WEIGHT!")
+ALL(GET_PTR, IMP_ISP_Tuning_GetAwbWeight, 0x08000006, "  IMAGE_TUNING_CID_AWB_WEIGHT!")
+ALL(SET_PTR, IMP_ISP_Tuning_SetAwbHist, 0x08000007, "  IMAGE_TUNING_CID_AWB_HIST!")
+ALL(GET_PTR, IMP_ISP_Tuning_GetAwbHist, 0x08000007, "  IMAGE_TUNING_CID_AWB_HIST!")
+T10_T20(GET_PTR, IMP_ISP_Tuning_GetAwbZone, 0x08000009, "  IMAGE_TUNING_CID_AWB_ZONE!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetAwbZone, 0x0800000b, "  IMAGE_TUNING_CID_AWB_ZONE!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetAwbCt, 0x0800000d, " IMP_ISP_Tuning_SetAwbCt!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetAWBCt, 0x0800000d, "  IMP_ISP_Tuning_GetAwbCT!")
+NEW(SET_PTR, IMP_ISP_Tuning_SetAwbClust, 0x0800000e, "  IMAGE_TUNING_CID_AWB_CLUSTER!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetAwbClust, 0x0800000e, "  IMAGE_TUNING_CID_AWB_CLUSTER!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetAwbCtTrend, 0x0800000f, "  IMAGE_TUNING_CID_AWB_CT_TREND!")
+NEW(GET_PTR_ANY, IMP_ISP_Tuning_GetAwbCtTrend, 0x0800000f, "  IMAGE_TUNING_CID_AWB_CT_TREND!")
+
+/* exposure */
+APICAL(SET_VAL, IMP_ISP_Tuning_SetAeComp, 0x08000023, "  IMAGE_TUNING_CID_AE_COMP!")
+APICAL(GET_VAL, IMP_ISP_Tuning_GetAeComp, 0x08000023, "  IMAGE_TUNING_CID_AE_COMP!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetAeComp, 0x08000023, "  IMAGE_TUNING_CID_AE_COMP!")
+NEW(GET_VAL, IMP_ISP_Tuning_GetAeComp, 0x08000023, "  IMAGE_TUNING_CID_AE_COMP!")
+T21_UP(SET_PTR, IMP_ISP_Tuning_AE_SetROI, CID_AE_ROI, "  IMP_ISP_Tuning_Ae_SetROI failed!")
+T21_UP(GET_PTR, IMP_ISP_Tuning_AE_GetROI, CID_AE_ROI, "  IMP_ISP_Tuning_Ae_SetROI failed!")
+ALL(SET_VAL, IMP_ISP_Tuning_SetMaxAgain, 0x08000028, "  IMAGE_TUNING_CID_MAX_AGAIN_ATTR!")
+ALL(GET_VAL, IMP_ISP_Tuning_GetMaxAgain, 0x08000028, "  IMAGE_TUNING_CID_MAX_AGAIN_ATTR!")
+ALL(SET_VAL, IMP_ISP_Tuning_SetMaxDgain, 0x08000029, "  IMAGE_TUNING_CID_MAX_DGAIN_ATTR!")
+ALL(GET_VAL, IMP_ISP_Tuning_GetMaxDgain, 0x08000029, "  IMAGE_TUNING_CID_MAX_DGAIN_ATTR!")
+ALL(SET_VAL, IMP_ISP_Tuning_SetHiLightDepress, 0x0800002a, "  IMAGE_TUNING_CID_HILIGHT_DEPRESS_STRENGTH!")
+ALL(GET_VAL, IMP_ISP_Tuning_GetHiLightDepress, 0x0800002a, "  IMAGE_TUNING_CID_HILIGHT_DEPRESS_STRENGTH!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetBacklightComp, 0x08000037, "  IMAGE_TUNING_CID_BACKLIGHT_COMP_STRENGTH!")
+NEW(GET_VAL, IMP_ISP_Tuning_GetBacklightComp, 0x08000037, "  IMAGE_TUNING_CID_BACKLIGHT_COMP_STRENGTH!")
+ALL(SET_PTR, IMP_ISP_Tuning_SetAeWeight, 0x0800002d, "  IMAGE_TUNING_CID_AE_WEIGHT!")
+ALL(GET_PTR, IMP_ISP_Tuning_GetAeWeight, 0x0800002d, "  IMAGE_TUNING_CID_AE_WEIGHT!")
+ALL(SET_PTR, IMP_ISP_Tuning_SetAeHist, 0x0800002e, "  IMAGE_TUNING_CID_AE_HIST!")
+ALL(GET_PTR, IMP_ISP_Tuning_GetAeHist, 0x0800002e, "  IMAGE_TUNING_CID_AE_HIST!")
+T21_UP(SET_PTR, IMP_ISP_Tuning_SetAeMin, 0x0800002f, "  IMP_ISP_Tuning_SetAeMin!")
+T21_UP(GET_PTR, IMP_ISP_Tuning_GetAeMin, 0x0800002f, "  IMP_ISP_Tuning_GetAeMin!")
+T10_T20(GET_PTR, IMP_ISP_Tuning_GetAeZone, 0x0800002f, "  IMAGE_TUNING_CID_AE_ZONE!")
+T21_UP(GET_PTR, IMP_ISP_Tuning_GetAeZone, 0x08000030, "  IMAGE_TUNING_CID_AE_ZONE!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetAeHist_Origin, 0x08000031, "  IMAGE_TUNING_CID_AE_HIST_ORIGIN!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetAe_IT_MAX, 0x08000032, "  IMAGE_TUNING_CID_AE_IT_MAX!")
+NEW(GET_VAL, IMP_ISP_Tuning_GetAE_IT_MAX, 0x08000032, " IMAGE_TUNING_CID_AE_IT_MAX!")
+NEW(GET_VAL, IMP_ISP_Tuning_GetAeLuma, 0x08000033, "  IMAGE_TUNING_CID_AE_LUMA!")
+T21(GET_VAL, IMP_ISP_Tuning_GetAeLuma, 0x08000031, "  IMAGE_TUNING_CID_AE_LUMA!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetAeFreeze, 0x08000034, " IMAGE_TUNING_CID_AE_FREEZE!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetAeState, 0x08000036, "  IMAGE_TUNING_CID_AE_STATE!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetAeTargetList, 0x08000038, "  IMAGE_TUNING_CID_AE_TARGET_LIST!")
+NEW(GET_PTR_ANY, IMP_ISP_Tuning_GetAeTargetList, 0x08000038, "  IMAGE_TUNING_CID_AE_TARGET_LIST!")
+
+/* focus */
+ALL(SET_PTR, IMP_ISP_Tuning_SetAfHist, 0x08000042, "  IMAGE_TUNING_CID_AF_HIST!")
+ALL(GET_PTR, IMP_ISP_Tuning_GetAfHist, 0x08000042, "  IMAGE_TUNING_CID_AF_HIST!")
+NEW(GET_PTR_ANY, IMP_ISP_Tuning_GetAFMetrices, 0x08000043, "  IMAGE_TUNING_CID_HILIGHT_DEPRESS_STRENGTH!")
+T21(GET_VAL, IMP_ISP_Tuning_GetAFMetrices, 0x08000043, "  IMAGE_TUNING_CID_HILIGHT_DEPRESS_STRENGTH!")
+T21_UP(SET_PTR, IMP_ISP_Tuning_SetAfWeight, 0x08000044, "  IMAGE_TUNING_CID_AF_WEIGHT!")
+T21_UP(GET_PTR, IMP_ISP_Tuning_GetAfWeight, 0x08000044, "  IMAGE_TUNING_CID_AF_WEIGHT!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetAfZone, 0x08000046, "  IMAGE_TUNING_CID_AF_ZONE!")
+
+/* the picture */
+NEW(SET_VAL, IMP_ISP_Tuning_SetDPC_Strength, 0x08000062, "  IMAGE_TUNING_CID_DPC_RATIO!")
+NEW(GET_VAL, IMP_ISP_Tuning_GetDPC_Strength, 0x08000062, "  IMAGE_TUNING_CID_DPC_RATIO!")
+T21_UP(SET_VAL, IMP_ISP_Tuning_SetTemperStrength, 0x08000085, "  IMAGE_TUNING_CID_3DNS_RATIO!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetSinterStrength, 0x08000086, "  IMAGE_TUNING_CID_2DNS_RATIO!")
+T21_UP(SET_VAL, IMP_ISP_Tuning_SetDRC_Strength, 0x080000a2, "  IMAGE_TUNING_CID_DRC_RATIO!")
+T21_UP(GET_VAL, IMP_ISP_Tuning_GetDRC_Strength, 0x080000a2, "  IMAGE_TUNING_CID_DRC_RATIO!")
+NEW(SET_VAL, IMP_ISP_Tuning_EnableDRC, 0x080000a3, "  IMAGE_TUNING_CID_ENABLE_DRC!")
+NEW(SET_VAL, IMP_ISP_Tuning_EnableDefog, 0x080000a4, " IMAGE_TUNING_CID_ENABLE_DEFOG!")
+NEW(SET_PTR, IMP_ISP_Tuning_SetDefog_Strength, 0x08000039, " IMP_ISP_Tuning_SetDefog_Strength!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetDefog_Strength, 0x08000039, " IMP_ISP_Tuning_GetDefog_Strength!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetBlcAttr, 0x080000a5, " IMP_ISP_Tuning_GetBlcAttr!")
+NEW(SET_PTR, IMP_ISP_Tuning_SetCsc_Attr, 0x080000a6, " IMP_ISP_Tuning_SetCsc_Attr!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetCsc_Attr, 0x080000a6, " IMP_ISP_Tuning_GetCsc_Attr!")
+NEW(SET_PTR, IMP_ISP_SetFixedContraster, 0x08000102, " IMAGE_TUNING_CID_BCSH_SET_FIXED_CONTRAST!")
+
+/* the rest */
+ALL(SET_PTR, IMP_ISP_Tuning_SetExpr, 0x08000025, "  IMAGE_TUNING_CID_EXPR_ATTR!")
+ALL_ONE(GET_PTR, IMP_ISP_Tuning_GetExpr, 0x08000025, "  IMAGE_TUNING_CID_EXPR_ATTR!")
+T21_UP_ONE(GET_PTR, IMP_ISP_Tuning_GetNCUInfo, 0x08000084, "  IMAGE_TUNING_CID_AF_HIST!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetSensorAttr, 0x08000045, "  IMP_ISP_Tuning_GetSensorAttr!")
+T21_UP(SET_PTR, IMP_ISP_Tuning_SetModuleControl, 0x080000e2, "  IMP_ISP_Tuning_SetModuleControl!")
+T21_UP(GET_PTR, IMP_ISP_Tuning_GetModuleControl, 0x080000e2, "  IMP_ISP_Tuning_GetAeMin!")
+NEW(SET_PTR, IMP_ISP_Tuning_SetFrontCrop, 0x080000e3, "  IMP_ISP_Tuning_SetModuleControl!")
+NEW(GET_PTR, IMP_ISP_Tuning_GetFrontCrop, 0x080000e3, "  IMP_ISP_Tuning_GetAeMin!")
+NEW(GET_VAL, IMP_ISP_Tuning_GetHVFlip, CID_HVFLIP, "  IMAGE_TUNING_CID_HV_FLIP!")
+NEW(SET_PTR, IMP_ISP_Tuning_SetAutoZoom, 0x080000e8, "  IMP_ISP_Tuning_SetAutoZoom!")
+NEW(SET_VAL, IMP_ISP_Tuning_SetScalerLv, 0x080000e9, "  IMP_ISP_Tuning_SetScalerLv!")
+WDR(SET_PTR, IMP_ISP_Tuning_SetWdr_OutputMode, 0x080000ea, " IMAGE_TUNING_CID_WDR_OUTPUT_MODE!")
+WDR(GET_PTR, IMP_ISP_Tuning_GetWdr_OutputMode, 0x080000ea, " IMAGE_TUNING_CID_WDR_OUTPUT_MODE!")

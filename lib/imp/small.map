@@ -1,0 +1,17 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * What is marked for export in the source stays visible. Hides the symbols
+ * that the start files and the linker add.
+ */
+{
+	local:
+		_init;
+		_fini;
+		_end;
+		_edata;
+		_fdata;
+		_ftext;
+		_fbss;
+		__bss_start;
+};
