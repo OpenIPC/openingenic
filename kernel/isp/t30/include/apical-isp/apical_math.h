@@ -10,6 +10,7 @@
 
 #define APICAL_ABS(a)        ((a)>=0?(a):-(a))
 
+#undef U16_MAX
 #define U16_MAX 					0xFFFF
 #define APICAL_SIGN(a)  ((a)>=0?(1):(-1))
 #define APICAL_MIN(a,b) ((a)>=b?(b):(a))

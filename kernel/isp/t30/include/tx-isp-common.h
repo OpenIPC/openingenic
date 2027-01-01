@@ -19,6 +19,8 @@
 #include "tx-isp-device.h"
 #include "tx-isp-debug.h"
 
+#include "../../../compat/t10.h"
+
 #define ISP_SUCCESS 0
 
 #if defined(CONFIG_SOC_T10)
