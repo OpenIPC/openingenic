@@ -789,7 +789,7 @@ static struct tx_isp_sensor_win_setting imx385_win_sizes[] = {
 	},
 };
 
-static enum v4l2_mbus_pixelcode imx385_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused imx385_mbus_code[] = {
 	V4L2_MBUS_FMT_SRGGB12_1X12,
 };
 
@@ -853,7 +853,7 @@ int imx385_write(struct tx_isp_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int imx385_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused imx385_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

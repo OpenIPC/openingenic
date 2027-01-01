@@ -206,7 +206,7 @@ static struct regval_list jxh65_init_regs_1280_960_25fps[] = {
 	{0x12,0x00},
 	{0x45,0x89},
 	{0x93,0x68},
-	{JXH65_REG_DELAY,500},
+	{JXH65_REG_DELAY,500 & 0xff},
 	{0x45,0x19},
 	{0x1F,0x11},
 	{JXH65_REG_END, 0x00}	/* END MARKER */
@@ -291,7 +291,7 @@ int jxh65_write(struct v4l2_subdev *sd, unsigned char reg, unsigned char value)
 	return ret;
 }
 
-static int jxh65_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxh65_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

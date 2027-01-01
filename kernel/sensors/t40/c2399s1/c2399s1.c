@@ -591,7 +591,7 @@ int c2399_write(struct tx_isp_subdev *sd, unsigned short reg,
 	return ret;
 }
 
-static int c2399_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused c2399_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

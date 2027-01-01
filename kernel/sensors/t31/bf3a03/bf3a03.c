@@ -325,7 +325,7 @@ static int bf3a03_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int bf3a03_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused bf3a03_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -385,11 +385,11 @@ static int bf3a03_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 
 static int ag_last = -1;
 static int it_last = -1;
-static int bf3a03_set_expo(struct tx_isp_subdev* sd, int value)
+static int __maybe_unused bf3a03_set_expo(struct tx_isp_subdev* sd, int value)
 {
 	return 0;
 	int ret = 0;
-	int expo = (value & 0x0000ffff);
+	int __maybe_unused expo = (value & 0x0000ffff);
 	int again = (value & 0xffff0000) >> 16;
 
 	if (ag_last != again) {
@@ -470,7 +470,7 @@ static int bf3a03_set_fps(struct tx_isp_subdev *sd, int fps)
 	int ret = 0;
 	int vts = 0;
 	unsigned int newformat = 0;
-	unsigned int pclk = BF3A03_SUPPORT_PCLK;
+	unsigned int __maybe_unused pclk = BF3A03_SUPPORT_PCLK;
 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
 
 	newformat = (((fps >> 16) / (fps & 0xffff)) << 8) + ((((fps >> 16) % (fps & 0xffff)) << 8) / (fps & 0xffff));
