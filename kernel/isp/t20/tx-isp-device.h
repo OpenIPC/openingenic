@@ -9,6 +9,7 @@
 #include <asm/io.h>
 
 #include <tx-isp-common.h>
+#include "tx-isp-v4l2.h"
 
 typedef struct __tx_isp_device {
 	struct v4l2_device v4l2_dev;

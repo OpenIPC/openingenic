@@ -2,6 +2,7 @@
 #define __TX_ISP_CSI_H__
 
 #include <tx-isp-common.h>
+#include "tx-isp-v4l2.h"
 
 /* csi host regs, base addr should be defined in board cfg */
 #define VERSION				0x00

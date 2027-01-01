@@ -2,6 +2,7 @@
 #define __TX_ISP_VIC_H__
 
 #include <tx-isp-common.h>
+#include "tx-isp-v4l2.h"
 #include <tx-vic-regs.h>
 #include <linux/seq_file.h>
 #include <linux/proc_fs.h>

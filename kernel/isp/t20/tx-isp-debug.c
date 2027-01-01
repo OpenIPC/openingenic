@@ -1,3 +1,4 @@
+#include <linux/version.h>
 #include <linux/debugfs.h>
 #include "tx-isp-debug.h"
 
@@ -33,6 +34,11 @@ int isp_debug_init(void)
 		ret = -ENOMEM;
 		goto fail;
 	}
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+	/* goes away with the directory */
+	debugfs_create_u32("isp_print", S_IWUSR | S_IRUSR, isp_debug_dir, &isp_print_level);
+	return ret;
+#else
 	isp_debug_print = debugfs_create_u32("isp_print", S_IWUSR | S_IRUSR, isp_debug_dir, &isp_print_level);
 	if (!isp_debug_print) {
 		ret = -ENOMEM;
@@ -40,6 +46,7 @@ int isp_debug_init(void)
 	}
 	return ret;
 fail_u8:
+#endif
 	debugfs_remove(isp_debug_dir);
 fail:
 	return ret;
