@@ -22,6 +22,10 @@
 #define motor_tcu_chn	jz_tcu_chn
 #endif
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../compat/misc_tcu.h"
+#endif
+
 #define MOTOR_TCU_RATE	(24000000 / 64)
 
 /* The channel that belongs to the platform device, NULL if there is none. */
@@ -29,7 +33,7 @@ static inline struct motor_tcu_chn *motor_tcu_get(struct platform_device *pdev)
 {
 	const struct mfd_cell *cell = mfd_get_cell(pdev);
 
-	return cell ? cell->platform_data : NULL;
+	return cell ? (void *)cell->platform_data : NULL;
 }
 
 static inline void motor_tcu_set_period(struct motor_tcu_chn *tcu, unsigned int period)

@@ -24,3 +24,6 @@ DEFS += -DCONFIG_PWM3
 #DEFS += -DCONFIG_PWM7
 
 EXTRA_CFLAGS += $(DEFS)
+# the name that new kernels know
+CFLAGS_misc/sample_pwm/pwm_core.o += $(DEFS)
+CFLAGS_misc/sample_pwm/pwm_hal.o += $(DEFS)
