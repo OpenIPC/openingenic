@@ -162,8 +162,8 @@ static struct spi_driver jz_spidev_driver = {
 
 static struct spi_device *jz_spi_device;
 
-/* On T30 the board file of the kernel has to register the "spidev" device. */
-#ifndef CONFIG_SOC_T30
+/* On T30 the board file of the kernel has to register the "spidev" device. New kernels have no board files. */
+#if !defined(CONFIG_SOC_T30) || LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 static struct spi_board_info jz_spi_board_info[] = {
 	[0] = {
 		.modalias       = "spidev",

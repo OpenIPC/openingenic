@@ -97,14 +97,6 @@ static inline struct resource *ingenic_request_mem_region(resource_size_t start,
 
 /* ---- DMA ---- */
 
-/* these chips have no memory that DMA cannot reach, and the kernel refuses GFP_DMA here */
-static inline void *ingenic_misc_dma_alloc(struct device *dev, size_t size, dma_addr_t *handle, gfp_t gfp)
-{
-	return ingenic_dma_alloc_noncoherent(dev, size, handle, gfp & ~GFP_DMA);
-}
-#undef dma_alloc_noncoherent
-#define dma_alloc_noncoherent ingenic_misc_dma_alloc
-
 /*
  * A channel for a request number of the chip. The DMA driver only takes the number from a device tree node, so this is
  * one, just for the time of the call.
