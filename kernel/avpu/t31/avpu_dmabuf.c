@@ -1,4 +1,5 @@
 #include "avpu_dmabuf.h"
+#include "avpu_ip.h"
 
 #include <linux/uaccess.h>
 #include <linux/dma-buf.h>
@@ -8,11 +9,28 @@
 #include <linux/slab.h>
 #include <linux/anon_inodes.h>
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+MODULE_IMPORT_NS("DMA_BUF");
+#endif
+
 MODULE_LICENSE("GPL v2");
 MODULE_AUTHOR("Kevin Grandemange");
 MODULE_AUTHOR("Sebastien Alaiwan");
 MODULE_AUTHOR("Antoine Gruzelle");
 MODULE_DESCRIPTION("JZ Common");
+
+/* newer kernels call .map_dma_buf with the buffer already locked */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+#define avpu_dmabuf_lock_var(lock, buf) struct mutex *lock = &(buf)->lock
+#define avpu_dmabuf_lock(lock) mutex_lock(lock)
+#define avpu_dmabuf_unlock(lock) mutex_unlock(lock)
+#else
+#define avpu_dmabuf_lock_var(lock, buf) struct dma_resv *lock = (buf)->resv
+#define avpu_dmabuf_lock(lock) dma_resv_assert_held(lock)
+#define avpu_dmabuf_unlock(lock) do { } while (0)
+#define dma_buf_map_attachment dma_buf_map_attachment_unlocked
+#define dma_buf_unmap_attachment dma_buf_unmap_attachment_unlocked
+#endif
 
 struct avpu_dmabuf_priv {
 	struct avpu_dma_buffer *buffer;
@@ -72,7 +90,8 @@ static int avpu_dmabuf_attach(struct dma_buf *dbuf, struct device* dev, struct d
 	return 0;
 }
 
-#ifndef CONFIG_VIDEO_V4L2
+/* T31's kernel 3.10 is built without dma-buf */
+#if !defined(CONFIG_VIDEO_V4L2) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 __weak int is_dma_buf_file(struct file *);
 
 struct dma_buf_list {
@@ -363,14 +382,14 @@ static struct sg_table *avpu_dmabuf_map(struct dma_buf_attachment *db_attach,
 {
 	struct avpu_dmabuf_attachment *attach = db_attach->priv;
 	struct sg_table *sgt;
-	struct mutex *lock = &db_attach->dmabuf->lock;
+	avpu_dmabuf_lock_var(lock, db_attach->dmabuf);
 
-	mutex_lock(lock);
+	avpu_dmabuf_lock(lock);
 
 	sgt = &attach->sgt;
 
 	if (attach->dma_dir == dma_dir) {
-		mutex_unlock(lock);
+		avpu_dmabuf_unlock(lock);
 		return sgt;
 	}
 
@@ -385,13 +404,13 @@ static struct sg_table *avpu_dmabuf_map(struct dma_buf_attachment *db_attach,
 
 	if (!sgt->nents) {
 		pr_err("failed to map scatterlist\n");
-		mutex_unlock(lock);
+		avpu_dmabuf_unlock(lock);
 		return ERR_PTR(-EIO);
 	}
 
 	attach->dma_dir = dma_dir;
 
-	mutex_unlock(lock);
+	avpu_dmabuf_unlock(lock);
 
 	return sgt;
 }
@@ -424,7 +443,7 @@ static int avpu_dmabuf_mmap(struct dma_buf *buf, struct vm_area_struct *vma)
 		return ret;
 	}
 
-	vma->vm_flags |= VM_DONTEXPAND | VM_DONTDUMP;
+	avpu_vma_set_flags(vma, VM_DONTEXPAND | VM_DONTDUMP);
 
 	return 0;
 }
@@ -448,6 +467,7 @@ static void avpu_dmabuf_release(struct dma_buf *buf)
 	kfree(dinfo);
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 static void *avpu_dmabuf_kmap(struct dma_buf *dmabuf, unsigned long page_num)
 {
 	struct avpu_dmabuf_priv *dinfo = dmabuf->priv;
@@ -463,13 +483,24 @@ static void *avpu_dmabuf_vmap(struct dma_buf *dbuf)
 
 	return vaddr;
 }
+#else
+static int avpu_dmabuf_vmap(struct dma_buf *dbuf, struct iosys_map *map)
+{
+	struct avpu_dmabuf_priv *dinfo = dbuf->priv;
+
+	iosys_map_set_vaddr(map, dinfo->buffer->cpu_handle);
+	return 0;
+}
+#endif
 
 static const struct dma_buf_ops avpu_dmabuf_ops = {
 	.attach		= avpu_dmabuf_attach,
 	.detach		= avpu_dmabuf_detach,
 	.map_dma_buf	= avpu_dmabuf_map,
 	.unmap_dma_buf	= avpu_dmabuf_unmap,
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+/* no mapping of single pages */
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)
 /* the map_atomic interface was removed after 4.19 */
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
 	.map_atomic	= avpu_dmabuf_kmap,
@@ -484,7 +515,7 @@ static const struct dma_buf_ops avpu_dmabuf_ops = {
 	.release	= avpu_dmabuf_release,
 };
 
-#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41) || LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 static void define_export_info(struct dma_buf_export_info *exp_info, int size, void *priv)
 {
 	exp_info->owner = THIS_MODULE;
@@ -524,7 +555,7 @@ static struct dma_buf *avpu_get_dmabuf(void *dma_info_priv)
 	struct dma_buf *dbuf;
 	struct avpu_dmabuf_priv *dinfo = dma_info_priv;
 	struct avpu_dma_buffer *buf = dinfo->buffer;
-#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41) || LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 	struct dma_buf_export_info exp_info;
 #endif
 
@@ -534,7 +565,7 @@ static struct dma_buf *avpu_get_dmabuf(void *dma_info_priv)
 	if (WARN_ON(!dinfo->sgt_base))
 		return NULL;
 
-#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41) || LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 	define_export_info(&exp_info, buf->size, (void *)dinfo);
 	dbuf = dma_buf_export(&exp_info);
 	if (IS_ERR(dbuf)) {

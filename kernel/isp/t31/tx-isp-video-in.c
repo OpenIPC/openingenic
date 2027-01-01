@@ -41,16 +41,16 @@ struct tx_isp_subdev *isp_i2c_new_subdev_board(struct i2c_adapter *adapter, stru
 	   loaded. This delay-load mechanism doesn't work if other drivers
 	   want to use the i2c device, so explicitly loading the module
 	   is the best alternative. */
-	if (client == NULL || client->driver == NULL)
+	if (client == NULL || !tx_isp_i2c_client_bound(client))
 		goto error;
 
 	/* Lock the module so we can safely get the tx_isp_subdev pointer */
-	if (!private_try_module_get(client->driver->driver.owner))
+	if (!private_try_module_get(tx_isp_i2c_client_owner(client)))
 		goto error;
 	sd = private_i2c_get_clientdata(client);
 
 	/* Decrease the module use count to match the first try_module_get. */
-	private_module_put(client->driver->driver.owner);
+	private_module_put(tx_isp_i2c_client_owner(client));
 
 error:
 	/* If we have a client but no subdev, then something went wrong and
@@ -111,7 +111,7 @@ static long subdev_sensor_ops_register_sensor(struct tx_isp_subdev *sd, void *ar
 			struct i2c_adapter *adapter = client->adapter;
 			if (adapter)
 				private_i2c_put_adapter(adapter);
-				private_i2c_unregister_device(client);
+			private_i2c_unregister_device(client);
 		}
 		/* the sensor's remove() has released and freed sensor_sd: the original released it again here */
 		return -EINVAL;
