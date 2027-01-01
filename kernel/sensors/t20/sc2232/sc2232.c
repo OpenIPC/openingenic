@@ -355,7 +355,7 @@ static struct regval_list sc2232_init_regs_1920_1080_25fps[] = {
 
 	{SC2232_REG_END, 0x00},	/* END MARKER */
 };
-static struct regval_list sc2232_init_regs_1920_1080_15fps[] = {
+static struct regval_list __maybe_unused sc2232_init_regs_1920_1080_15fps[] = {
 	/*not avaliable for just now*/
 };
 /*
@@ -438,7 +438,7 @@ int sc2232_write(struct v4l2_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int sc2232_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sc2232_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

@@ -546,7 +546,7 @@ static int sp2305_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int sp2305_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sp2305_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

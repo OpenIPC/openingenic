@@ -875,7 +875,7 @@ int sc2232h_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int sc2232h_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sc2232h_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -946,7 +946,7 @@ static int sc2232h_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 	return 0;
 }
 
-static int sc2232h_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused sc2232h_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
@@ -968,7 +968,7 @@ static int sc2232h_set_integration_time(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int sc2232h_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused sc2232h_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
@@ -1250,12 +1250,10 @@ static int sc2232h_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, 
 			ret = sc2232h_set_expo(sd, *(int*)arg);
 		break;
 	case TX_ISP_EVENT_SENSOR_INT_TIME:
-		if(arg)
-			/*ret = sc2232h_set_integration_time(sd, *(int*)arg);*/
+		/*ret = sc2232h_set_integration_time(sd, *(int*)arg);*/
 		break;
 	case TX_ISP_EVENT_SENSOR_AGAIN:
-		if(arg)
-			/*ret = sc2232h_set_analog_gain(sd, *(int*)arg);*/
+		/*ret = sc2232h_set_analog_gain(sd, *(int*)arg);*/
 		break;
 	case TX_ISP_EVENT_SENSOR_DGAIN:
 		if(arg)

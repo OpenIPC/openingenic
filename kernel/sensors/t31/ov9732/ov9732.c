@@ -400,7 +400,7 @@ static int ov9732_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char va
 	return ret;
 }
 
-static int ov9732_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ov9732_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

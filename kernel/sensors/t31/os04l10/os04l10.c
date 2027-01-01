@@ -457,7 +457,7 @@ int os04l10_read(struct tx_isp_subdev *sd, uint16_t reg,
 			.addr = client->addr,
 			.flags = 0,
 			.len = 1,
-			.buf = &reg,
+			.buf = (unsigned char *)&reg,
 		},
 		[1] = {
 			.addr = client->addr,
@@ -492,7 +492,7 @@ int os04l10_write(struct tx_isp_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int os04l10_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused os04l10_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -516,7 +516,7 @@ static int os04l10_read_array(struct tx_isp_subdev *sd, struct regval_list *vals
 static int os04l10_write_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
-	unsigned char v1;
+	unsigned char __maybe_unused v1;
 	while (vals->reg_num != os04l10_REG_END)
 	{
 		if (vals->reg_num == os04l10_REG_DELAY)
@@ -641,7 +641,7 @@ static int os04l10_set_fps(struct tx_isp_subdev *sd, int fps)
 	unsigned int vts = 0;
 	unsigned char val = 0;
 	unsigned int newformat = 0; // the format is 24.8
-	unsigned int max_fps = 0;
+	unsigned int __maybe_unused max_fps = 0;
 	ret += os04l10_write(sd, 0xfd, 0x01);
 
 	newformat = (((fps >> 16) / (fps & 0xffff)) << 8) + ((((fps >> 16) % (fps & 0xffff)) << 8) / (fps & 0xffff));

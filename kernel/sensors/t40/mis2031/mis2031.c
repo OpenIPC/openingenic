@@ -22,6 +22,10 @@
 #include <tx-isp-common.h>
 #include <sensor-common.h>
 
+#ifndef fallthrough
+#define fallthrough do {} while (0)
+#endif
+
 #define MIS2031_CHIP_ID_H	(0x20)
 #define MIS2031_CHIP_ID_L	(0x09)
 #define MIS2031_REG_END		0xffff
@@ -2218,9 +2222,10 @@ static int mis2031_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, 
 				ret = mis2031_set_digital_gain(sd, sensor_val->value);
 			break;
 		case TX_ISP_EVENT_SENSOR_BLACK_LEVEL:
+			//ret = mis2031_get_black_pedestal(sd, sensor_val->value);
 			if(arg)
-				//ret = mis2031_get_black_pedestal(sd, sensor_val->value);
 				break;
+			fallthrough;
 		case TX_ISP_EVENT_SENSOR_RESIZE:
 			if(arg)
 				ret = mis2031_set_mode(sd, sensor_val->value);

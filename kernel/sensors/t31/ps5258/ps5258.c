@@ -274,7 +274,7 @@ static struct tx_isp_sensor_win_setting ps5258_win_sizes[] = {
 };
 struct tx_isp_sensor_win_setting *wsize = &ps5258_win_sizes[0];
 
-static enum v4l2_mbus_pixelcode ps5258_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused ps5258_mbus_code[] = {
 	V4L2_MBUS_FMT_SGBRG10_1X10,
 };
 

@@ -1422,7 +1422,7 @@ static int jxf37_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 
 static int it_last = -1;
 static int ag_last = -1;
-static int jxf37_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused jxf37_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
@@ -1445,7 +1445,7 @@ static int jxf37_set_integration_time_short(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int jxf37_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused jxf37_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	unsigned char tmp1;
 	unsigned char tmp2;
@@ -1647,7 +1647,6 @@ static int jxf37_set_fps(struct tx_isp_subdev *sd, int fps)
 		sclk = JXF37_SUPPORT_30FPS_SCLK_DVP;
 	} else if(data_interface == TX_SENSOR_DATA_INTERFACE_MIPI){
 		switch(sensor_resolution){
-			max_fps = 30;
 		case TX_SENSOR_RES_200:
 			sclk = JXF37_SUPPORT_30FPS_SCLK_MIPI;
 			break;
