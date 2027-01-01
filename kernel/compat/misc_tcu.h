@@ -75,6 +75,7 @@ static const int ingenic_pwm_gpio[8] = {
 #define INGENIC_TCSR_PWM_EN	BIT(7)
 #define INGENIC_TCSR_PWM_HIGH	BIT(8)
 #define INGENIC_TCSR_PWM_SD	BIT(9)
+#define INGENIC_TCSR_CNT_CLRZ	BIT(10)
 #define INGENIC_TCSR_BYPASS	BIT(11)
 
 static inline u32 ingenic_tcu_read(int id, unsigned int reg)
@@ -169,7 +170,7 @@ static inline int ingenic_tcu_device_add(int id, const char *driver)
 	}
 
 	ret = -EBUSY;
-	t->mem = request_mem_region(res.start + INGENIC_TCU_TDFR(id), 0x10, driver);
+	t->mem = __request_region(&iomem_resource, res.start + INGENIC_TCU_TDFR(id), 0x10, driver, 0);	/* without the message of misc.h */
 	if (!t->mem) {
 		pr_err("%s: another module has timer channel %d\n", driver, id);
 		goto error_clk;
@@ -274,10 +275,16 @@ static inline void ingenic_tcu_set_up(int id, int clk_src, int prescale, bool hi
 				      bool bypass, bool pwm_in)
 {
 	ingenic_tcu_write(id, INGENIC_TCU_TFCR, BIT(id) | BIT(id + 16));
+#ifdef CONFIG_SOC_T41
+	/* this timer is another one: no PWM, always the external clock, and the gate has to be set up */
+	ingenic_tcu_write(id, INGENIC_TCU_TCSR(id), INGENIC_TCSR_EXT | prescale << INGENIC_TCSR_PRESCALE |
+			  BIT(11) | (prescale ? BIT(14) : 0) | BIT(16));
+#else
 	ingenic_tcu_write(id, INGENIC_TCU_TCSR(id), clk_src | prescale << INGENIC_TCSR_PRESCALE |
 			  (high ? INGENIC_TCSR_PWM_HIGH : 0) | (graceful ? INGENIC_TCSR_PWM_SD : 0) |
 			  (pwm ? INGENIC_TCSR_PWM_EN : 0) | (bypass ? INGENIC_TCSR_BYPASS : 0) |
 			  (pwm_in ? INGENIC_TCSR_PWM_IN : 0));
+#endif
 }
 
 #ifdef __JZ_TCU_H__
@@ -343,6 +350,10 @@ int ingenic_tcu_config(struct ingenic_tcu_chn *chn)
 			   chn->pwm_in_en);
 	ingenic_tcu_set_period(id, chn->full_num);
 	ingenic_tcu_set_duty(id, chn->half_num);
+#ifndef CONFIG_SOC_T41
+	if (chn->cib.mode == TCU_MODE2)
+		ingenic_tcu_write(id, INGENIC_TCU_TCSR(id), ingenic_tcu_read(id, INGENIC_TCU_TCSR(id)) | INGENIC_TCSR_CNT_CLRZ);
+#endif
 	tcu_set_counter(id, 0);
 	return 0;
 }
@@ -351,7 +362,7 @@ int ingenic_tcu_counter_begin(struct ingenic_tcu_chn *chn)
 {
 	int id = chn->cib.id;
 
-	if (chn->is_pwm)
+	if (chn->is_pwm && !IS_ENABLED(CONFIG_SOC_T41))
 		ingenic_tcu_write(id, INGENIC_TCU_TCSR(id), ingenic_tcu_read(id, INGENIC_TCU_TCSR(id)) | INGENIC_TCSR_PWM_EN);
 	tcu_enable_counter(id);
 	return 0;
@@ -361,7 +372,7 @@ void ingenic_tcu_counter_stop(struct ingenic_tcu_chn *chn)
 {
 	int id = chn->cib.id;
 
-	if (chn->is_pwm)
+	if (chn->is_pwm && !IS_ENABLED(CONFIG_SOC_T41))
 		ingenic_tcu_write(id, INGENIC_TCU_TCSR(id), ingenic_tcu_read(id, INGENIC_TCU_TCSR(id)) & ~INGENIC_TCSR_PWM_EN);
 	tcu_disable_counter(id);
 }
