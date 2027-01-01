@@ -1152,17 +1152,20 @@ static int tx_isp_set_ae_algo_open(struct tx_isp_module *module, struct file *fi
 	if (!info)
 		return -ENOMEM;
 	memset(info, 0, sizeof(*info));
+
+	if (!tisp_state_lock(vinum)) {
+		private_kfree(info);
+		return -EINVAL;
+	}
+	/* before the interrupt thread may complete it; a program may still wait for it */
+	ae_algo_comp[vinum].done = 0;
+	tisp_ae_algo_init(vinum, 1, (struct tisp_ae_algo_init *)&func);
+	tisp_state_unlock();
+
 	private_mutex_lock(&algo_mlock);
 	private_kfree(ae_info_mine[vinum]);
 	ae_info_mine[vinum] = info;
 	private_mutex_unlock(&algo_mlock);
-
-	/* before the interrupt thread may complete it */
-	private_init_completion(&ae_algo_comp[vinum]);
-	if (!tisp_state_lock(vinum))
-		return -EINVAL;
-	tisp_ae_algo_init(vinum, 1, (struct tisp_ae_algo_init *)&func);
-	tisp_state_unlock();
 	ae_algo_file[vinum] = file;
 
 	attr = core->vin[vinum].attr;
@@ -1197,6 +1200,9 @@ static void tx_isp_ae_algo_stop(unsigned int vinum)
 	}
 
 	private_mutex_lock(&algo_mlock);
+	/* no more statistics: who waits for them gets an error, until the next start */
+	if (ae_info_mine[vinum])
+		complete_all(&ae_algo_comp[vinum]);
 	private_kfree(ae_info_mine[vinum]);
 	ae_info_mine[vinum] = NULL;
 	private_mutex_unlock(&algo_mlock);
