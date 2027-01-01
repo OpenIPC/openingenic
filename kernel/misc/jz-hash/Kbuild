@@ -1,0 +1,15 @@
+# Match the factory module name
+MODULE_NAME := hash_dev
+OUT := $(MODULE_NAME)
+
+DIR=misc/jz-hash
+
+SRCS := \
+  $(DIR)/jz-hash.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+
