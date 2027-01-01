@@ -1,0 +1,15 @@
+# Match the factory module name
+MODULE_NAME := des_dev
+OUT := $(MODULE_NAME)
+
+DIR=misc/jz-des
+
+SRCS := \
+  $(DIR)/jz-des.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+

@@ -34,6 +34,11 @@ ifeq ($(CONFIG_SOC_T10)$(CONFIG_SOC_T20)$(CONFIG_SOC_T21)$(CONFIG_SOC_T23)$(CONF
 include $(src)/isp/$(SOC)/Kbuild
 endif
 
+ifeq ($(CONFIG_SOC_T23)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
+include $(src)/misc/jz-aes/Kbuild
+include $(src)/misc/jz-des/Kbuild
+endif
+
 ifeq ($(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
 include $(src)/misc/mpsys-driver/Kbuild
 include $(src)/misc/soc-nna/Kbuild
