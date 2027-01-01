@@ -3,7 +3,7 @@
 #ifndef __SOC_BASE_H__
 #define __SOC_BASE_H__
 
-#define __JZSOC_SOC_DEV_H__      #define HARB0_IOBASE	0x13000000
+#define HARB0_IOBASE             0x13000000
 #define DDRC_BASE                0xb34f0000
 #define X2D_IOBASE               0x13030000
 #define GPU_IOBASE               0x13040000

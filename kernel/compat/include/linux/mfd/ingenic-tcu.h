@@ -46,7 +46,7 @@ struct ingenic_tcu_chn {
 		struct info_bits cib;
 	};
     unsigned int index;
-	char virq[2];
+	int virq[2];
 	char irq_type;
 	char clk_src;
 
