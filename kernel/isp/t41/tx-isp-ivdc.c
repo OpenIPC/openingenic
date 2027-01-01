@@ -22,6 +22,7 @@
 #include "include/tx-isp-common.h"
 #include "tx-isp-ivdc.h"
 #include "tx-isp-videobuf.h"
+#include "../../compat/isp-clk.h"
 
 /* registers */
 #define IVDC_RESET		0x00
@@ -680,6 +681,7 @@ static ssize_t proc_ivdc_writel(struct file *file, const char __user *buffer, si
 	struct seq_file *m = file->private_data;
 	struct tx_isp_subdev *sd = m->private;
 	char *cmd = ivdc_cmd_buf;
+	struct clk *gate, *bus;
 	ssize_t ret = count;
 	unsigned int mode;
 
@@ -700,8 +702,12 @@ static ssize_t proc_ivdc_writel(struct file *file, const char __user *buffer, si
 	cmd[count] = '\0';	/* was missing */
 
 	if (!strncmp(cmd, "snapyuv", 7)) {
+		gate = isp_clk_hold("ivdc");
+		bus = isp_clk_hold("ispa");
 		if (ivdc_snap_yuv(sd, m))
 			ret = -1;
+		isp_clk_release(bus);
+		isp_clk_release(gate);
 	} else if (!strncmp(cmd, "set_msca_ivdc", 13)) {
 		ivdc_vb_type = IVDC_VB_FRAME_START;
 	} else if (!strncmp(cmd, "ivdc_vb_cnt", 11)) {
