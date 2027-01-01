@@ -566,6 +566,27 @@ static int __buf_prepare(struct fs_vb2_buffer *vb, const struct tisp_buffer *b)
 	return 0;
 }
 
+/*
+ * The first buffer that the driver does not have yet.  A frame's interrupt takes
+ * those it has off the list, on the other CPU, too: the list can't be walked
+ * without the lock.
+ */
+static struct fs_vb2_buffer *__next_queued_buffer(struct tx_isp_frame_channel *chan)
+{
+	struct fs_vb2_buffer *pos, *vb = NULL;
+	unsigned long flags = 0;
+
+	private_spin_lock_irqsave(&chan->slock, flags);
+	list_for_each_entry(pos, &chan->vbq.queued_list, queued_entry) {
+		if (pos->state == FS_VB2_BUF_STATE_QUEUED) {
+			vb = pos;
+			break;
+		}
+	}
+	private_spin_unlock_irqrestore(&chan->slock, flags);
+	return vb;
+}
+
 /**
  * __enqueue_in_driver() - enqueue a vb2_buffer in driver for processing
  */
@@ -985,7 +1006,7 @@ static int frame_channel_vb2_streamon(struct tx_isp_frame_channel *chan, unsigne
 	 * If any buffers were queued before streamon,
 	 * we can now pass them to driver for processing.
 	 */
-	list_for_each_entry(vb, &q->queued_list, queued_entry) {
+	while ((vb = __next_queued_buffer(chan))) {
 		ret = __enqueue_in_driver(vb);
 		if (ret) {
 			/* was ignored; as if the driver refused to start, below */
