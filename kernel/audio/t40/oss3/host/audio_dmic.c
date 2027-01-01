@@ -371,7 +371,7 @@ static int init_dma_config(struct audio_pipe *pipe, enum dma_data_direction dire
 	spin_lock_init(&pipe->pipe_lock);
 
 	pipe->reservesize = PAGE_ALIGN(SND_DMIC_DMA_BUFFER_SIZE);
-	pipe->vaddr = dma_alloc_noncoherent(dev, pipe->reservesize, &pipe->paddr, GFP_KERNEL | GFP_DMA);
+	pipe->vaddr = audio_dma_alloc(dev, pipe->reservesize, &pipe->paddr);
 	if (NULL == pipe->vaddr) {
 		audio_err_print("failed to alloc dmic dma buffer.\n");
 		return -ENOMEM;
@@ -383,12 +383,12 @@ static int init_dma_config(struct audio_pipe *pipe, enum dma_data_direction dire
 	pipe->is_trans = false;
 	spin_unlock_irqrestore(&pipe->pipe_lock, lock_flags);
 
-	pipe->dma_chan = dma_request_channel(mask, dma_chan_filter, (void*)pipe);
+	pipe->dma_chan = audio_dma_request(pipe, dev, mask, dma_chan_filter);
 	if (NULL == pipe->dma_chan) {
 		audio_err_print("failed to request dmic dma channel.\n");
 		goto failed_request_channel;
 	}
-	dmaengine_slave_config(pipe->dma_chan, &pipe->dma_config);
+	audio_dma_config(pipe);
 
 	audio_info_print("init dev = %p, size = %d, pipe->vaddr = %p, pipe->paddr = 0x%08x.\n", dev, pipe->reservesize, pipe->vaddr, pipe->paddr);
 
@@ -398,7 +398,7 @@ static int init_dma_config(struct audio_pipe *pipe, enum dma_data_direction dire
 
 	return 0;
 failed_request_channel:
-	dmam_free_noncoherent(dev, pipe->reservesize, pipe->vaddr, pipe->paddr);
+	audio_dma_free(dev, pipe->reservesize, pipe->vaddr, pipe->paddr);
 	pipe->vaddr = NULL;
 	return -1;
 }
@@ -422,6 +422,8 @@ static void deinit_dma_config(struct audio_dmic_device *dmic, struct device *dev
 
 		if (dmic->pipe->vaddr) {
 			audio_info_print("deinit dev = %p, size = %d, pipe->vaddr = %p, pipe->paddr = 0x%08x.\n", dev, dmic->pipe->reservesize, dmic->pipe->vaddr, dmic->pipe->paddr);
+			if (AUDIO_NEW_KERNEL)
+				audio_dma_free(dev, dmic->pipe->reservesize, dmic->pipe->vaddr, dmic->pipe->paddr);
 		}
 		dmic->pipe->vaddr = NULL;
 		dma_release_channel(dmic->pipe->dma_chan);
@@ -484,6 +486,8 @@ static int dmic_probe(struct platform_device *pdev)
 		audio_err_print("failed to init dmic dma config.\n");
 		goto err_init_dmic_dma;
 	}
+	if (AUDIO_NEW_KERNEL)	/* remove uses it */
+		spin_lock_init(&dmic->pipe_lock);
 	dmic_pipe->priv = dmic;
 	dmic->pipe = dmic_pipe;
 

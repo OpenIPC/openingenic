@@ -303,8 +303,7 @@ static enum hrtimer_restart jz_audio_hrtimer_callback(struct hrtimer *hr_timer) 
 		if(route && route->state == AUDIO_BUSY_STATE){
 			if(route->index != AUDIO_ROUTE_DMIC_ID){
 				pipe = route->pipe;
-				dma_currentaddr = pipe->dma_chan->device->get_current_trans_addr(pipe->dma_chan, NULL, NULL,
-					pipe->dma_config.direction);
+				dma_currentaddr = audio_dma_pos(pipe, pipe->dma_chan);
 				index = (dma_currentaddr - pipe->paddr) / route->manage.fragment_size % route->manage.fragment_cnt;
 
 				route->manage.new_dma_tracer = index;
@@ -622,7 +621,7 @@ static long dsp_create_dma_chan(struct audio_route *route)
 		ingenic_dmic_dma_init(pipe->paddr, manage->fragment_size,manage->fragment_cnt);
 	}else{
 
-		dmaengine_slave_config(pipe->dma_chan, &pipe->dma_config);
+		audio_dma_config(pipe);
 #ifdef CONFIG_KERNEL_4_4_94
 		desc = pipe->dma_chan->device->device_prep_dma_cyclic(pipe->dma_chan,
 			pipe->paddr,
@@ -646,7 +645,7 @@ static long dsp_create_dma_chan(struct audio_route *route)
 			goto out;
 		}
 
-		dmaengine_submit(desc);
+		audio_dma_submit(pipe, desc, manage->buffersize);
 
 	}
 
@@ -915,6 +914,8 @@ static long dsp_enable_dmic_aec(struct audio_dsp_device *dsp, unsigned long arg)
 	}
 	dsp_amic_aec_status = dsp->amic_aec;
 
+	if (AUDIO_NEW_KERNEL)	/* closing takes them in this order */
+		mutex_lock(&dsp->mlock);
 	mutex_lock(&ai_route->mlock);
 	if(ai_route->state != AUDIO_BUSY_STATE){
 		audio_warn_print("please enable dmic firstly!\n");
@@ -931,17 +932,20 @@ static long dsp_enable_dmic_aec(struct audio_dsp_device *dsp, unsigned long arg)
 		param.rate = ai_route->rate;
 		param.format = ai_route->format;
 		param.channel = 1;	// default value
-		mutex_lock(&dsp->mlock);
+		if (!AUDIO_NEW_KERNEL)
+			mutex_lock(&dsp->mlock);
 		ret = dsp_config_aec_route_param(dsp, AUDIO_CMD_CONFIG_PARAM, &param);
 		if(ret != AUDIO_SUCCESS){
 			audio_warn_print("%d; Failed to config aec parameter!\n",__LINE__);
 			audio_warn_print("%d; The parameters are invalid, DMIC(rate = %d, format = %d) AEC(rate = %d, format = %d)!\n",
 					__LINE__, ai_route->rate, ai_route->format, aec_route->rate, aec_route->format);
 			ret = -EPERM;
-			mutex_unlock(&dsp->mlock);
+			if (!AUDIO_NEW_KERNEL)
+				mutex_unlock(&dsp->mlock);
 			goto out;
 		}
-		mutex_unlock(&dsp->mlock);
+		if (!AUDIO_NEW_KERNEL)
+			mutex_unlock(&dsp->mlock);
 		ret = dsp_enable_amic_ai_and_aec(dsp);
 		if(ret != AUDIO_SUCCESS){
 			audio_warn_print("%d; Failed to enable aec route!\n",__LINE__);
@@ -957,8 +961,7 @@ static long dsp_enable_dmic_aec(struct audio_dsp_device *dsp, unsigned long arg)
 //	ai_currentaddr = ai_pipe->dma_chan->device->get_current_trans_addr(ai_pipe->dma_chan, NULL, NULL,
 //				ai_pipe->dma_config.direction);
 	ai_currentaddr = ingenic_dmic_get_dma_current_trans_addr();
-	aec_currentaddr = aec_pipe->dma_chan->device->get_current_trans_addr(aec_pipe->dma_chan, NULL, NULL,
-				aec_pipe->dma_config.direction);
+	aec_currentaddr = audio_dma_pos(aec_pipe, aec_pipe->dma_chan);
 #if 0
 	ai_route->manage.dma_tracer = (ai_currentaddr - ai_pipe->paddr) / ai_route->manage.fragment_size;
 	ai_route->manage.aec_dma_tracer = (aec_currentaddr - aec_pipe->paddr) / aec_route->manage.fragment_size;
@@ -990,13 +993,17 @@ static long dsp_enable_dmic_aec(struct audio_dsp_device *dsp, unsigned long arg)
 	spin_unlock_irqrestore(&dsp->slock, lock_flags);
 
 	if(arg)
-		copy_to_user((__user void*)arg, &ai_route->aec_sample_offset, sizeof(ai_route->aec_sample_offset));
+		audio_copy_to_user((__user void*)arg, &ai_route->aec_sample_offset, sizeof(ai_route->aec_sample_offset));
 	mutex_unlock(&ai_route->mlock);
+	if (AUDIO_NEW_KERNEL)
+		mutex_unlock(&dsp->mlock);
 	return ret;
 out_failed:
 	dsp_config_aec_route_param(dsp, AUDIO_CMD_CONFIG_PARAM, NULL);
 out:
 	mutex_unlock(&ai_route->mlock);
+	if (AUDIO_NEW_KERNEL)
+		mutex_unlock(&dsp->mlock);
 	return ret;
 }
 
@@ -1138,7 +1145,7 @@ static long dsp_enable_amic_aec(struct audio_dsp_device *dsp, unsigned long arg)
 	dsp->amic_aec = true;
 	spin_unlock_irqrestore(&dsp->slock, lock_flags);
 	if(arg)
-		copy_to_user((__user void*)arg, &ai_route->aec_sample_offset, sizeof(ai_route->aec_sample_offset));
+		audio_copy_to_user((__user void*)arg, &ai_route->aec_sample_offset, sizeof(ai_route->aec_sample_offset));
 out:
 	mutex_unlock(&ai_route->mlock);
 	return ret;
@@ -1349,25 +1356,25 @@ again:
 		fragment = &(manage->fragments[io_tracer]);
 		if(fragment->state){
 			dma_sync_single_for_device(NULL, fragment->paddr, manage->fragment_size, DMA_FROM_DEVICE);
-			copy_to_user((stream.data + i * manage->fragment_size), fragment->vaddr, manage->fragment_size);
+			audio_copy_to_user((stream.data + i * manage->fragment_size), fragment->vaddr, manage->fragment_size);
 			/* copy aec data */
 			if(dsp->amic_aec && (stream.aec != NULL)){
 				aec_fragment = fragment->priv;
 				if(aec_fragment){
 					dma_sync_single_for_device(NULL, aec_fragment->paddr, aec_route->manage.fragment_size, DMA_FROM_DEVICE);
-					copy_to_user((stream.aec + i * aec_route->manage.fragment_size), aec_fragment->vaddr, aec_route->manage.fragment_size);
+					audio_copy_to_user((stream.aec + i * aec_route->manage.fragment_size), aec_fragment->vaddr, aec_route->manage.fragment_size);
 				}else
-					memset((stream.aec + i * aec_route->manage.fragment_size), 0, aec_route->manage.fragment_size);
+					audio_clear_user((stream.aec + i * aec_route->manage.fragment_size), aec_route->manage.fragment_size);
 			}
 			fragment->state = false;
 		}else{
-			memset((stream.data + i * manage->fragment_size), 0, manage->fragment_size);
+			audio_clear_user((stream.data + i * manage->fragment_size), manage->fragment_size);
 			/* copy aec data */
 			if(dsp->amic_aec && (stream.aec != NULL))
-				memset((stream.aec + i * aec_route->manage.fragment_size), 0, aec_route->manage.fragment_size);
+				audio_clear_user((stream.aec + i * aec_route->manage.fragment_size), aec_route->manage.fragment_size);
 		}
 //		printk("dsp_get_mic_stream: fragment->time_stamp.tv_sec=%ld,fragment->time_stamp.tv_usec = %ld\n",fragment->time_stamp.tv_sec,fragment->time_stamp.tv_usec);
-		copy_to_user((__user void*)(stream.timestamp), &fragment->time_stamp,sizeof(struct timeval));
+		audio_copy_to_user((__user void*)(stream.timestamp), &fragment->time_stamp,sizeof(struct timeval));
 		fragment->priv = NULL;
 		i++;
 		io_tracer = (io_tracer + 1) % manage->fragment_cnt;
@@ -1453,7 +1460,7 @@ again:
 			break;
 		fragment = &(manage->fragments[io_tracer]);
 		if(fragment->state == false){
-			copy_from_user(fragment->vaddr, (stream.data + i * manage->fragment_size), manage->fragment_size);
+			audio_copy_from_user(fragment->vaddr, (stream.data + i * manage->fragment_size), manage->fragment_size);
 			dma_sync_single_for_device(NULL, fragment->paddr, manage->fragment_size, DMA_TO_DEVICE);
 			fragment->state = true;
 		}
@@ -1714,7 +1721,7 @@ static long dsp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	switch (cmd) {
 		case AMIC_AI_SET_PARAM:
 			mutex_lock(&dsp->mlock);
-			copy_from_user(&param, (__user void*)arg, sizeof(param));
+			audio_copy_from_user(&param, (__user void*)arg, sizeof(param));
 			ret = dsp_config_route_param(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_CONFIG_PARAM, &param);
 			if(ret == AUDIO_SUCCESS)
 				ret = dsp_config_aec_route_param(dsp, AUDIO_CMD_CONFIG_PARAM, &param);
@@ -1727,13 +1734,13 @@ static long dsp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				param.rate = route->rate;
 				param.channel = route->channel;
 				param.format = route->format;
-				copy_to_user((__user void*)arg, &param, sizeof(param));
+				audio_copy_to_user((__user void*)arg, &param, sizeof(param));
 			}
 			mutex_unlock(&dsp->mlock);
 			break;
 		case AMIC_AO_SET_PARAM:
 			mutex_lock(&dsp->mlock);
-			copy_from_user(&param, (__user void*)arg, sizeof(param));
+			audio_copy_from_user(&param, (__user void*)arg, sizeof(param));
 			ret = dsp_config_route_param(dsp, AUDIO_ROUTE_SPK_ID, AUDIO_CMD_CONFIG_PARAM, &param);
 			mutex_unlock(&dsp->mlock);
 			break;
@@ -1744,13 +1751,13 @@ static long dsp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				param.rate = route->rate;
 				param.channel = route->channel;
 				param.format = route->format;
-				copy_to_user((__user void*)arg, &param, sizeof(param));
+				audio_copy_to_user((__user void*)arg, &param, sizeof(param));
 			}
 			mutex_unlock(&dsp->mlock);
 			break;
 		case DMIC_AI_SET_PARAM:
 			mutex_lock(&dsp->mlock);
-			copy_from_user(&param, (__user void*)arg, sizeof(param));
+			audio_copy_from_user(&param, (__user void*)arg, sizeof(param));
 			ret = dsp_config_route_param(dsp, AUDIO_ROUTE_DMIC_ID, AUDIO_CMD_CONFIG_PARAM, &param);
 			mutex_unlock(&dsp->mlock);
 			break;
@@ -1761,7 +1768,7 @@ static long dsp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 				param.rate = route->rate;
 				param.channel = route->channel;
 				param.format = route->format;
-				copy_to_user((__user void*)arg, &param, sizeof(param));
+				audio_copy_to_user((__user void*)arg, &param, sizeof(param));
 			}
 			mutex_unlock(&dsp->mlock);
 			break;
@@ -1818,31 +1825,31 @@ static long dsp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_SET_MIC_HPF_EN, &enable);
 			break;
 		case AMIC_AI_SET_ALC_GAIN:
-			copy_from_user(&alc, (__user void*)arg, sizeof(alc));
+			audio_copy_from_user(&alc, (__user void*)arg, sizeof(alc));
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_SET_ALC_GAIN, &alc);
 			break;
 		case AMIC_AI_GET_ALC_GAIN:
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_GET_ALC_GAIN, &alc);
 			if(ret == AUDIO_SUCCESS)
-				copy_to_user((__user void*)arg, &alc, sizeof(alc));
+				audio_copy_to_user((__user void*)arg, &alc, sizeof(alc));
 			break;
 		case AMIC_AI_SET_VOLUME:
-			copy_from_user(&vol, (__user void*)arg, sizeof(vol));
+			audio_copy_from_user(&vol, (__user void*)arg, sizeof(vol));
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_SET_VOLUME, &vol);
 			break;
 		case AMIC_AI_GET_VOLUME:
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_GET_VOLUME, &vol);
 			if(ret == AUDIO_SUCCESS)
-				copy_to_user((__user void*)arg, &vol, sizeof(vol));
+				audio_copy_to_user((__user void*)arg, &vol, sizeof(vol));
 			break;
 		case AMIC_AI_SET_GAIN:
-			copy_from_user(&vol, (__user void*)arg, sizeof(vol));
+			audio_copy_from_user(&vol, (__user void*)arg, sizeof(vol));
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_SET_GAIN, &vol);
 			break;
 		case AMIC_AI_GET_GAIN:
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_GET_GAIN, &vol);
 			if(ret == AUDIO_SUCCESS)
-				copy_to_user((__user void*)arg, &vol, sizeof(vol));
+				audio_copy_to_user((__user void*)arg, &vol, sizeof(vol));
 			break;
 		case AMIC_AI_SET_MUTE:
 			if (get_user(channel, (int*)arg)){
@@ -1852,22 +1859,22 @@ static long dsp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_AMIC_ID, AUDIO_CMD_SET_MUTE, &channel);
 			break;
 		case AMIC_SPK_SET_VOLUME:
-			copy_from_user(&vol, (__user void*)arg, sizeof(vol));
+			audio_copy_from_user(&vol, (__user void*)arg, sizeof(vol));
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_SPK_ID, AUDIO_CMD_SET_VOLUME, &vol);
 			break;
 		case AMIC_SPK_GET_VOLUME:
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_SPK_ID, AUDIO_CMD_GET_VOLUME, &vol);
 			if(ret == AUDIO_SUCCESS)
-				copy_to_user((__user void*)arg, &vol, sizeof(vol));
+				audio_copy_to_user((__user void*)arg, &vol, sizeof(vol));
 			break;
 		case AMIC_SPK_SET_GAIN:
-			copy_from_user(&vol, (__user void*)arg, sizeof(vol));
+			audio_copy_from_user(&vol, (__user void*)arg, sizeof(vol));
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_SPK_ID, AUDIO_CMD_SET_GAIN, &vol);
 			break;
 		case AMIC_SPK_GET_GAIN:
 			ret = dsp_route_ioctl(dsp, AUDIO_ROUTE_SPK_ID, AUDIO_CMD_GET_GAIN, &vol);
 			if(ret == AUDIO_SUCCESS)
-				copy_to_user((__user void*)arg, &vol, sizeof(vol));
+				audio_copy_to_user((__user void*)arg, &vol, sizeof(vol));
 			break;
 		case AMIC_SPK_SET_MUTE:
 			if (get_user(channel, (int*)arg)){
@@ -1924,6 +1931,7 @@ int register_audio_pipe(struct audio_pipe *pipe, enum auido_route_index index)
 	dsp->routes[index].refcnt = 0;
 	dsp->routes[index].wait_flag = false;
 	mutex_init(&(dsp->routes[index].mlock));
+	audio_lock_order(&(dsp->routes[index].mlock), index);	/* DMIC first, then AMIC */
 	mutex_init(&(dsp->routes[index].stream_mlock));
 	init_completion(&(dsp->routes[index].done_completion));
 	if(index == AUDIO_ROUTE_AEC_ID)
@@ -1968,6 +1976,27 @@ int register_audio_debug_ops(char *name, struct file_operations *debug_ops, void
 extern struct platform_driver audio_aic_driver;
 extern struct platform_driver ingenic_dmic_platform_driver;
 
+/* No unit came up, for example because the device tree has none: leave no /dev/dsp without anything behind it */
+static int audio_dsp_undo_probe(struct platform_device *pdev, struct audio_dsp_device *dspdev)
+{
+	struct platform_device **subdevs = pdev->dev.platform_data;
+
+	misc_deregister(&dspdev->miscdev);
+	if (aic_enable) {
+		platform_device_unregister(subdevs[0]);
+		platform_driver_unregister(&audio_aic_driver);
+	}
+	if (dmic_enable) {
+		platform_device_unregister(subdevs[1]);
+		platform_driver_unregister(&ingenic_dmic_platform_driver);
+	}
+	proc_remove(dspdev->proc);
+	platform_set_drvdata(pdev, NULL);
+	globe_dspdev = NULL;
+	kfree(dspdev);
+	return -ENODEV;
+}
+
 static int audio_dsp_probe(struct platform_device *pdev)
 {
 	struct audio_dsp_device* dspdev = NULL;
@@ -2002,8 +2031,7 @@ static int audio_dsp_probe(struct platform_device *pdev)
 	}
 
 	atomic_set(&dspdev->timer_stopped, 1);
-	hrtimer_init(&dspdev->hr_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	dspdev->hr_timer.function = jz_audio_hrtimer_callback;
+	audio_hrtimer_init(&dspdev->hr_timer, jz_audio_hrtimer_callback);
 	dspdev->expires = ns_to_ktime(1000*1000*fragment_time*10*2);	// the time section is default 40ms.
 	INIT_WORK(&dspdev->workqueue, dsp_workqueue_handle);
 
@@ -2012,6 +2040,7 @@ static int audio_dsp_probe(struct platform_device *pdev)
 	subdevs = pdev->dev.platform_data;
 	if(aic_enable){
 		platform_driver_register(&audio_aic_driver);
+		audio_use_node(subdevs[0], "aic");
 		platform_device_register(subdevs[0]);
 	}
 
@@ -2021,6 +2050,7 @@ static int audio_dsp_probe(struct platform_device *pdev)
 			printk("platform_driver_register: &ingenic_dmic_platform_driver is fail\n");
 		}
 
+		audio_use_node(subdevs[1], "dmic");
 		if(0 !=platform_device_register(subdevs[1]))
 		{
 			printk("platform_device_register: &ingenic_dmic_device is fail\n");
@@ -2030,6 +2060,8 @@ static int audio_dsp_probe(struct platform_device *pdev)
 	globe_dspdev = dspdev;
 	dspdev->refcnt = 0;
 	dspdev->version = AUDIO_DRIVER_VERSION;
+	if (AUDIO_NEW_KERNEL && !dspdev->routes[AUDIO_ROUTE_AMIC_ID].pipe && !dspdev->routes[AUDIO_ROUTE_DMIC_ID].pipe)
+		return audio_dsp_undo_probe(pdev, dspdev);
 	printk("@@@@ audio driver ok(version %s) @@@@@\n", dspdev->version);
 	return 0;
 

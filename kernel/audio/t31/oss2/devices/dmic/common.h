@@ -14,6 +14,8 @@
         }                                                       \
     } while (0)
 
+#ifndef phys_to_page
 #define phys_to_page(phys) pfn_to_page((phys) >> PAGE_SHIFT)
+#endif
 
 #endif /* _COMMON_H_ */
