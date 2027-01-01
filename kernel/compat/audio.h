@@ -12,6 +12,8 @@
 
 #define AUDIO_NEW_KERNEL	0
 
+#define audio_lock_order(lock, index)	do { } while (0)
+
 #define AUDIO_DMA_STATE
 #define audio_dma_alloc(dev, size, paddr)	dma_alloc_noncoherent(dev, size, paddr, GFP_KERNEL | GFP_DMA)
 #define audio_dma_free(dev, size, vaddr, paddr)	dmam_free_noncoherent(dev, size, vaddr, paddr)
@@ -53,6 +55,9 @@
 #include <linux/uaccess.h>
 
 #define AUDIO_NEW_KERNEL	1
+
+/* tells the lock checks of the kernel that these mutexes may be held together */
+#define audio_lock_order(lock, index)	lockdep_set_subclass(lock, index)
 
 #if defined(CONFIG_SOC_T23)
 #define AUDIO_SOC "t23"

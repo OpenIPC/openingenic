@@ -1,5 +1,6 @@
 #include <tx-isp-common.h>
 #include "tx-isp-interrupt.h"
+#include "../../compat/isp-irq.h"
 
 static void tx_isp_enable_irq(struct tx_isp_irq_device *irq_dev)
 {
@@ -91,7 +92,7 @@ int tx_isp_request_irq(struct platform_device *pdev, struct tx_isp_irq_device *i
 
 	private_spin_lock_init(&irqdev->slock);
 
-	ret = private_request_threaded_irq(irq, isp_irq_handle, isp_irq_thread_handle, IRQF_ONESHOT, pdev->name, irqdev);
+	ret = private_request_threaded_irq(irq, isp_irq_handle, isp_irq_thread_handle, IRQF_ONESHOT | ISP_IRQF_OFF, pdev->name, irqdev);
 	if(ret){
 		ISP_ERROR("%s[%d] Failed to request irq(%d).\n", __func__,__LINE__, irq);
 		ret = -EINTR;
@@ -102,7 +103,8 @@ int tx_isp_request_irq(struct platform_device *pdev, struct tx_isp_irq_device *i
 	irqdev->irq = irq;
 	irqdev->enable_irq = tx_isp_enable_irq;
 	irqdev->disable_irq = tx_isp_disable_irq;
-	tx_isp_disable_irq(irqdev);
+	if(!ISP_IRQF_OFF)
+		tx_isp_disable_irq(irqdev);
 	/*printk("^^ %s[%d] %s irq = %d ^^\n", __func__,__LINE__, pdev->name, irq);*/
 
 done:

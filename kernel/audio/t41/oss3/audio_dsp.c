@@ -914,6 +914,8 @@ static long dsp_enable_dmic_aec(struct audio_dsp_device *dsp, unsigned long arg)
 	}
 	dsp_amic_aec_status = dsp->amic_aec;
 
+	if (AUDIO_NEW_KERNEL)	/* closing takes them in this order */
+		mutex_lock(&dsp->mlock);
 	mutex_lock(&ai_route->mlock);
 	if(ai_route->state != AUDIO_BUSY_STATE){
 		audio_warn_print("please enable dmic firstly!\n");
@@ -930,17 +932,20 @@ static long dsp_enable_dmic_aec(struct audio_dsp_device *dsp, unsigned long arg)
 		param.rate = ai_route->rate;
 		param.format = ai_route->format;
 		param.channel = 1;	// default value
-		mutex_lock(&dsp->mlock);
+		if (!AUDIO_NEW_KERNEL)
+			mutex_lock(&dsp->mlock);
 		ret = dsp_config_aec_route_param(dsp, AUDIO_CMD_CONFIG_PARAM, &param);
 		if(ret != AUDIO_SUCCESS){
 			audio_warn_print("%d; Failed to config aec parameter!\n",__LINE__);
 			audio_warn_print("%d; The parameters are invalid, DMIC(rate = %d, format = %d) AEC(rate = %d, format = %d)!\n",
 					__LINE__, ai_route->rate, ai_route->format, aec_route->rate, aec_route->format);
 			ret = -EPERM;
-			mutex_unlock(&dsp->mlock);
+			if (!AUDIO_NEW_KERNEL)
+				mutex_unlock(&dsp->mlock);
 			goto out;
 		}
-		mutex_unlock(&dsp->mlock);
+		if (!AUDIO_NEW_KERNEL)
+			mutex_unlock(&dsp->mlock);
 		ret = dsp_enable_amic_ai_and_aec(dsp);
 		if(ret != AUDIO_SUCCESS){
 			audio_warn_print("%d; Failed to enable aec route!\n",__LINE__);
@@ -990,11 +995,15 @@ static long dsp_enable_dmic_aec(struct audio_dsp_device *dsp, unsigned long arg)
 	if(arg)
 		audio_copy_to_user((__user void*)arg, &ai_route->aec_sample_offset, sizeof(ai_route->aec_sample_offset));
 	mutex_unlock(&ai_route->mlock);
+	if (AUDIO_NEW_KERNEL)
+		mutex_unlock(&dsp->mlock);
 	return ret;
 out_failed:
 	dsp_config_aec_route_param(dsp, AUDIO_CMD_CONFIG_PARAM, NULL);
 out:
 	mutex_unlock(&ai_route->mlock);
+	if (AUDIO_NEW_KERNEL)
+		mutex_unlock(&dsp->mlock);
 	return ret;
 }
 
@@ -1922,6 +1931,7 @@ int register_audio_pipe(struct audio_pipe *pipe, enum auido_route_index index)
 	dsp->routes[index].refcnt = 0;
 	dsp->routes[index].wait_flag = false;
 	mutex_init(&(dsp->routes[index].mlock));
+	audio_lock_order(&(dsp->routes[index].mlock), index);	/* DMIC first, then AMIC */
 	mutex_init(&(dsp->routes[index].stream_mlock));
 	init_completion(&(dsp->routes[index].done_completion));
 	if(index == AUDIO_ROUTE_AEC_ID)
