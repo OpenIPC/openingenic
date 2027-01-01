@@ -1373,7 +1373,7 @@ exit:
 
 }
 
-static int __exit tx_isp_remove(struct platform_device *pdev)
+static int __txx_remove tx_isp_remove(struct platform_device *pdev)
 {
 	struct tx_isp_device* ispdev = private_platform_get_drvdata(pdev);
 	struct tx_isp_module *module = &ispdev->module;
@@ -1419,7 +1419,7 @@ static struct dev_pm_ops tx_isp_pm_ops = {
 
 static struct platform_driver tx_isp_driver = {
 	.probe = tx_isp_probe,
-	.remove = __exit_p(tx_isp_remove),
+	.remove = txx_remove_p(tx_isp_remove),
 	.driver = {
 		.name = "tx-isp",
 		.owner = THIS_MODULE,

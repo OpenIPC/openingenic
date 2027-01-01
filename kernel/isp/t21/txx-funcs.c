@@ -29,7 +29,7 @@ void __iomem * private_ioremap(phys_addr_t offset, unsigned long size)
 /* lock and mutex interfaces */
 void  __private_spin_lock_irqsave(spinlock_t *lock, unsigned long *flags)
 {
-	_raw_spin_lock_irqsave(spinlock_check(lock), *flags);
+	spin_lock_irqsave(lock, *flags);
 }
 
 void  private_spin_lock_init(spinlock_t *lock)
@@ -95,7 +95,11 @@ int  private_seq_printf(struct seq_file *m, const char *fmt, ...)
 	vaf.fmt = fmt;
 	vaf.va = &args;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 3, 0)
 	r = seq_printf(m, "%pV", &vaf);
+#else
+	seq_printf(m, "%pV", &vaf);
+#endif
 	va_end(args);
 	return r;
 }
