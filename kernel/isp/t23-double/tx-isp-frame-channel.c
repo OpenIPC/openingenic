@@ -387,7 +387,7 @@ static void __fill_v4l2_buffer(struct fs_vb2_buffer *vb, struct v4l2_buffer *b)
 		break;
 	case FS_VB2_BUF_STATE_ERROR:
 		b->flags |= V4L2_BUF_FLAG_ERROR;
-		/* fall through */
+		fallthrough;
 	case FS_VB2_BUF_STATE_DONE:
 		b->flags |= V4L2_BUF_FLAG_DONE;
 		break;

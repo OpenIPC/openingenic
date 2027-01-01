@@ -153,7 +153,7 @@ static void *tisp_file_read(struct file *filp, loff_t *size)
 	void *buf;
 	int len;
 
-	*size = i_size_read(filp->f_dentry->d_inode);
+	*size = i_size_read(filp->f_path.dentry->d_inode);
 	buf = *size > INT_MAX ? NULL : private_vmalloc(*size);
 	if (!buf) {
 		ISP_ERROR("%s[%d]: Failed to alloc %lld KB buffer!\n", __func__, __LINE__, *size >> 10);

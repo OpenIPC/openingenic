@@ -140,7 +140,7 @@ static void *tisp_file_read(struct file *filp, loff_t *size, loff_t max, const c
 	mm_segment_t fs;
 	void *buf;
 
-	*size = i_size_read(filp->f_dentry->d_inode);
+	*size = i_size_read(filp->f_path.dentry->d_inode);
 	if (max && *size > max) {
 		ISP_ERROR("The size of cust file has been modify!\n");
 		private_filp_close(filp, NULL);

@@ -424,7 +424,7 @@ static void ispcore_frame_settings(struct tx_isp_core_device *core)
 		case DAYNIGHT_SWITCH:
 			if (tuning && tuning->ctrls.day_night[vi] == 1)
 				tuning->event(tuning, TX_ISP_EVENT_CORE_DAY_NIGHT, &vi);
-			/* fall through */
+			fallthrough;
 		case DAYNIGHT_CHROMA_FULL:
 		case DAYNIGHT_CHROMA_GREY:
 			core->isp_daynight_switch[vi] = 0;
