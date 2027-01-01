@@ -616,61 +616,84 @@ static int invalid(const char *func, const char *which, const IMPCell *c)
 	return -1;
 }
 
+/* the two modules of a binding; they stay until let_go() */
+struct pair {
+	struct module *s, *d;
+	int cancel;	/* a thread that ends with them would keep them for ever */
+};
+
+static void take(struct pair *p, const IMPCell *src, const IMPCell *dst)
+{
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &p->cancel);
+	p->s = src ? module_ref(src->deviceID, src->groupID) : NULL;
+	p->d = module_ref(dst->deviceID, dst->groupID);
+}
+
+static int let_go(struct pair *p, int ret)
+{
+	module_unref(p->s);
+	module_unref(p->d);
+	pthread_setcancelstate(p->cancel, NULL);
+	return ret;
+}
+
 int system_bind(const IMPCell *src, const IMPCell *dst)
 {
-	struct module *s = get_module(src->deviceID, src->groupID), *d = get_module(dst->deviceID, dst->groupID);
+	struct pair p;
 
-	if (!s) return invalid(__func__, "src", src);
-	if (!d) return invalid(__func__, "dst", dst);
-	LOGD(TAG, "%s(): bind DST-%s(%d.%d.%d) to SRC-%s(%d.%d.%d)\n", __func__, d->name, dst->deviceID, dst->groupID, dst->outputID,
-	     s->name, src->deviceID, src->groupID, src->outputID);
+	take(&p, src, dst);
+	if (!p.s) return let_go(&p, invalid(__func__, "src", src));
+	if (!p.d) return let_go(&p, invalid(__func__, "dst", dst));
+	LOGD(TAG, "%s(): bind DST-%s(%d.%d.%d) to SRC-%s(%d.%d.%d)\n", __func__, p.d->name, dst->deviceID, dst->groupID, dst->outputID,
+	     p.s->name, src->deviceID, src->groupID, src->outputID);
 	/* a negative output passes in the original */
-	if (src->outputID < 0 || src->outputID >= s->group->nr_outputs) {
-		LOGE(TAG, "%s() error: invalid SRC:%s()\n", __func__, s->name);
-		return -1;
+	if (src->outputID < 0 || src->outputID >= p.s->group->nr_outputs) {
+		LOGE(TAG, "%s() error: invalid SRC:%s()\n", __func__, p.s->name);
+		return let_go(&p, -1);
 	}
-	BindObserverToSubject(s, d, &s->group->output[src->outputID]);
-	return 0;
+	BindObserverToSubject(p.s, p.d, &p.s->group->output[src->outputID]);
+	return let_go(&p, 0);
 }
 
 int system_unbind(const IMPCell *src, const IMPCell *dst)
 {
-	struct module *s = get_module(src->deviceID, src->groupID), *d = get_module(dst->deviceID, dst->groupID);
+	struct pair p;
 
-	if (!s) return invalid(__func__, "src", src);
-	if (!d) return invalid(__func__, "dst", dst);
-	LOGD(TAG, "%s(): unbind DST-%s(%d.%d.%d) from SRC-%s(%d.%d.%d)\n", __func__, d->name, dst->deviceID, dst->groupID, dst->outputID,
-	     s->name, src->deviceID, src->groupID, src->outputID);
-	UnBindObserverFromSubject(s, d);
-	return 0;
+	take(&p, src, dst);
+	if (!p.s) return let_go(&p, invalid(__func__, "src", src));
+	if (!p.d) return let_go(&p, invalid(__func__, "dst", dst));
+	LOGD(TAG, "%s(): unbind DST-%s(%d.%d.%d) from SRC-%s(%d.%d.%d)\n", __func__, p.d->name, dst->deviceID, dst->groupID, dst->outputID,
+	     p.s->name, src->deviceID, src->groupID, src->outputID);
+	UnBindObserverFromSubject(p.s, p.d);
+	return let_go(&p, 0);
 }
 
 /* As in the original outputID becomes the place among the source's observers, not the output. */
 int system_get_bind_src(const IMPCell *dst, IMPCell *src)
 {
-	struct module *d = get_module(dst->deviceID, dst->groupID), *s;
-	int i, dev, grp;
+	struct pair p;
+	int r, place, dev, grp;
 
-	if (!d) {
+	take(&p, NULL, dst);
+	if (!p.d) {
 		LOGE(TAG, "%s() error: invalid dst channel\n", __func__);
-		return -1;
+		return let_go(&p, -1);
 	}
-	s = d->subject;
-	if (!s) {
-		LOGE(TAG, "%s() error: dst channel(%s) has not been binded\n", __func__, d->name);
-		return -1;
+	r = get_module_subject(p.d, &dev, &grp, &place);
+	if (r > 0) {
+		LOGE(TAG, "%s() error: dst channel(%s) has not been binded\n", __func__, p.d->name);
+		return let_go(&p, -1);
 	}
-	for (i = 0; i < s->nr_observers && s->observer[i].module != d; i++) ;
-	src->outputID = i < s->nr_observers ? i : -1;
-	if (get_module_location(s, &dev, &grp) < 0) return -1;
+	src->outputID = place;
+	if (r < 0) return let_go(&p, -1);
 	src->deviceID = dev;
 	src->groupID = grp;
-	return 0;
+	return let_go(&p, 0);
 }
 
 int system_attach(const IMPCell *cell, const IMPCell *dst)
 {
-	struct module *d;
+	struct pair p;
 	IMPCell src;
 	int r = system_get_bind_src(dst, &src);
 
@@ -684,9 +707,9 @@ int system_attach(const IMPCell *cell, const IMPCell *dst)
 		}
 		system_bind(&src, dst);
 	}
-	d = get_module(dst->deviceID, dst->groupID);
-	LOGE(TAG, "%s() error: attach %s error\n", __func__, d ? d->name : "(null)");
-	return r;
+	take(&p, NULL, dst);
+	LOGE(TAG, "%s() error: attach %s error\n", __func__, p.d ? p.d->name : "(null)");
+	return let_go(&p, r);
 }
 
 static int no_cell(const char *func, const char *which)

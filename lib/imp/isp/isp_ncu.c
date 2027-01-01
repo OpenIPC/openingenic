@@ -134,7 +134,7 @@ static int temper_start(struct ispdev *dev, const char *func, int line)
 		ISP_LOG_AT(LOG_ERROR, func, line, "IMP_ISP_Tuning_SetTemperDnsCtl error !\n");
 		return -1;
 	}
-	dev->tuning->strength_unknown = 1;
+	isp_tuning_data.strength_unknown = 1;
 	return 0;
 }
 

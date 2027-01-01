@@ -349,6 +349,8 @@ int IMP_ISP_LDC_INIT(int sensor, void *attr);
 int IMP_ISP_SetVicDoneCbFunc_close(void);
 
 #pragma GCC visibility push(hidden)
+/* ispdev.tuning points to it while tuning is on.  It is never freed: a call may still be at it then. */
+extern struct isp_tuning isp_tuning_data;
 extern struct ispdev *gISPdev;
 
 /*

@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "isp4.h"
+#include "isp_use.h"
 #include "isp_convert.h"
 
 #define MASK_FILE	"/tmp/isp_tuning_func"
@@ -17,6 +18,9 @@
 
 #define RUNNING		(ISP_ARG | ISP_TUNING | ISP_RUNNING)
 
+struct isp_use isp_use = { .lock = PTHREAD_MUTEX_INITIALIZER };
+struct isp_tuning isp_tuning_data;
+
 static pthread_mutex_t isp_mode_mutex = PTHREAD_MUTEX_INITIALIZER;
 int is_isp_day = 1;
 
@@ -25,7 +29,7 @@ int is_isp_day = 1;
 int isp_tuning_ctrl(int sensor, int dir, uint32_t cid, uint32_t *value)
 {
 	struct isp_tuning_arg arg = { sensor, dir, cid, *value };
-	int ret = ioctl(gISPdev->tuning_fd, ISPIOC_TUNING, &arg);
+	int ret = isp_tuning_ioctl(gISPdev, ISPIOC_TUNING, &arg);
 
 	*value = arg.value;
 	return ret;
@@ -57,7 +61,7 @@ static void isp_write_mask(void)
 int IMP_ISP_EnableTuning(void)
 {
 	struct ispdev *dev = gISPdev;
-	struct isp_tuning *tuning;
+	struct isp_tuning *tuning = &isp_tuning_data;
 	uint32_t fps = 0;
 
 	ISP_TRACE_FUNC(__func__);
@@ -73,16 +77,7 @@ int IMP_ISP_EnableTuning(void)
 	dev->tuning_fd = open(dev->tuning_name, O_RDWR | O_CLOEXEC, 0);
 	if (dev->tuning_fd < 0)
 		return ISP_FAIL(ISP_E_NOT_OPEN, "MSG: Cannot open %s\n", dev->tuning_name);
-	tuning = calloc(1, sizeof(*tuning));
-	if (!tuning) {
-		close(dev->tuning_fd);
-		dev->tuning_fd = -1;
-#ifdef CHIP_T41
-		return ISP_FAIL(ISP_E_TUNING, "MSG: get_ispdev error!\n");
-#else
-		return ISP_FAIL(ISP_E_TUNING, "MSG: get_ispdev error! [%s:%d]\n", __func__, __LINE__);
-#endif
-	}
+	memset(tuning, 0, sizeof(*tuning));
 	/* the middle */
 	memset(tuning->brightness, 0x80, sizeof(tuning->brightness));
 	memset(tuning->contrast, 0x80, sizeof(tuning->contrast));
@@ -102,6 +97,7 @@ int IMP_ISP_EnableTuning(void)
 int IMP_ISP_DisableTuning(void)
 {
 	struct ispdev *dev = gISPdev;
+	int fd;
 
 	ISP_TRACE_FUNC(__func__);
 	if (!dev)
@@ -115,10 +111,13 @@ int IMP_ISP_DisableTuning(void)
 #ifdef CHIP_T41
 	isp_raw_exit();
 #endif
-	free(dev->tuning);
+	pthread_mutex_lock(&isp_use.lock);
+	fd = dev->tuning_fd;
 	dev->tuning = NULL;
-	close(dev->tuning_fd);
 	dev->tuning_fd = -1;
+	pthread_mutex_unlock(&isp_use.lock);
+	isp_use_wait();
+	close(fd);
 	dev->tuning_state = 0;
 	return 0;
 }
@@ -240,7 +239,7 @@ static int isp_set_level(int sensor, uint32_t cid, uint8_t *value, size_t kept, 
 	ret = isp_ctrl_log(sensor, TUNING_SET, cid, value, text, func, line);
 	if (ret)
 		return ret;
-	((uint8_t *)gISPdev->tuning)[kept + sensor] = *value;
+	((uint8_t *)&isp_tuning_data)[kept + sensor] = *value;
 	return 0;
 }
 
@@ -250,7 +249,7 @@ static int isp_get_level(int sensor, uint8_t *value, size_t kept, const char *fu
 	int ret = isp_check(sensor, value, ISP_ARG | ISP_TUNING | ISP_OWN, func, line);
 
 	if (!ret)
-		*value = ((uint8_t *)gISPdev->tuning)[kept + sensor];
+		*value = ((uint8_t *)&isp_tuning_data)[kept + sensor];
 	return ret;
 }
 
@@ -302,7 +301,7 @@ int IMP_ISP_Tuning_SetHVFLIP(int sensor, uint32_t *mode)
 		return ISP_FAIL(ISP_E_PARAM, MSG_HVFLIP);
 	ret = SET_LOG(sensor, CID_HVFLIP, mode, "IMAGE_TUNING_CID_HV_FLIP(SET)!\n");
 	if (!ret)
-		gISPdev->tuning->hvflip[sensor] = *mode;
+		isp_tuning_data.hvflip[sensor] = *mode;
 	return ret;
 }
 
@@ -319,7 +318,7 @@ int IMP_ISP_Tuning_GetHVFlip(int sensor, uint32_t *mode)
 	ret = isp_check_sensor(sensor, ISP_OWN, __func__, __LINE__);
 	if (ret)
 		return ret;
-	*mode = gISPdev->tuning->hvflip[sensor];
+	*mode = isp_tuning_data.hvflip[sensor];
 	return 0;
 }
 #endif

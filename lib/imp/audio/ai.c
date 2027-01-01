@@ -586,11 +586,12 @@ int IMP_AI_EnableChn(int dev, int chn)
 	c->node_len = len;
 	split_free(&c->mic);
 	if (d->is_split && !_ai_alloc_tmpbuf(d, &c->mic)) goto fail;
-	if (c->ref_buf) {
+	/* the reference stays on when the channel goes; ref_buf is 0 after an error here */
+	if (c->ref_buf || c->ref_on || c->aec_on) {
 		/* fix: the reference buffers had the size of the last enable */
 		free(c->ref_buf);
-		/* still there when the driver blocked at the last disable */
-	if (!c->ref_buf) c->ref_buf = calloc(c->nodes, len / d->dsp.channels);
+		c->ref_buf = calloc(c->nodes, len / d->dsp.channels);
+		if (!c->ref_buf) goto fail;
 	}
 	pthread_mutex_unlock(&c->lock);
 

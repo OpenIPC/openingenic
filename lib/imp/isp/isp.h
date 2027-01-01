@@ -104,6 +104,8 @@ int IMP_ISP_Tuning_SetTemperDnsAttr(const struct isp_temper *attr);
 #endif
 
 #pragma GCC visibility push(hidden)
+/* ispdev.tuning points to it while tuning is on.  It is never freed: a call may still be at it then. */
+extern struct isp_tuning isp_tuning_data;
 extern struct ispdev *gISPdev;
 void isp_buffer_free(IMPAlloc **buf);
 

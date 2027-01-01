@@ -17,6 +17,35 @@ static struct module *modules[NR_DEVICES][NR_GROUPS];
 /* protects the table and every module's list of observers; never held while a queue is waited for */
 static pthread_mutex_t graph_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * The life of a module.  This stands before the module in its memory: other parts know the layout of
+ * the module itself.  Who uses somebody else's module without graph_lock holds a reference, and
+ * FreeModule() waits for the last one.  It wakes those that wait for a place in the queue, so that
+ * this does not last; nobody may wait for anything else with a reference.
+ */
+struct life {
+	int refs;	/* graph_lock */
+	int dying;	/* set with graph_lock and the module's lock, read with one of them or atomically */
+} __attribute__((aligned(16)));
+static pthread_cond_t unused = PTHREAD_COND_INITIALIZER;
+
+static struct life *life(struct module *m) { return (struct life *)m - 1; }
+
+static int is_dying(struct module *m) { return __atomic_load_n(&life(m)->dying, __ATOMIC_ACQUIRE); }
+
+/*
+ * A walk over the observers a module has now.  Only the one it is at has a reference: the walk may
+ * be held up there, and the others can go meanwhile; FreeModule() takes them out.
+ */
+struct walk {
+	struct walk *next;
+	int n, cancel;
+	struct module *to[NR_OBSERVERS];
+	struct vbm_frame **frame[NR_OBSERVERS];
+	char drops[NR_OBSERVERS];
+};
+static struct walk *walks;
+
 /* ------------------------------ device ------------------------------ */
 struct device *alloc_device(const char *name, int priv_size)
 {
@@ -91,21 +120,50 @@ struct group *create_group(int dev, int grp, const char *name, int (*update)(str
 
 int destroy_group(struct group *g, int dev)
 {
-	pthread_mutex_lock(&graph_lock);
-	modules[dev][g->id] = NULL;
-	pthread_mutex_unlock(&graph_lock);
-	FreeModule(g->module);
+	(void)dev;
+	FreeModule(g->module);	/* also takes it out of the table */
 	return 0;
 }
 
-/* the numbers come from the application */
-struct module *get_module(int dev, int grp)
+/* graph_lock is held; the numbers come from the application */
+static struct module *at(int dev, int grp)
 {
 	if (dev < 0 || dev >= NR_DEVICES || grp < 0 || grp >= NR_GROUPS) return NULL;
 	return modules[dev][grp];
 }
 
-int get_module_location(struct module *m, int *dev, int *grp)
+struct module *get_module(int dev, int grp)
+{
+	struct module *m;
+
+	pthread_mutex_lock(&graph_lock);
+	m = at(dev, grp);
+	pthread_mutex_unlock(&graph_lock);
+	return m;
+}
+
+/* the same with a reference, for module_unref() */
+struct module *module_ref(int dev, int grp)
+{
+	struct module *m;
+
+	pthread_mutex_lock(&graph_lock);
+	m = at(dev, grp);
+	if (m) life(m)->refs++;
+	pthread_mutex_unlock(&graph_lock);
+	return m;
+}
+
+void module_unref(struct module *m)
+{
+	if (!m) return;
+	pthread_mutex_lock(&graph_lock);
+	if (!--life(m)->refs && is_dying(m)) pthread_cond_broadcast(&unused);
+	pthread_mutex_unlock(&graph_lock);
+}
+
+/* graph_lock is held */
+static int find(struct module *m, int *dev, int *grp)
 {
 	for (int i = 0; i < NR_DEVICES * NR_GROUPS; i++)
 		if (modules[i / NR_GROUPS][i % NR_GROUPS] == m) {
@@ -114,6 +172,33 @@ int get_module_location(struct module *m, int *dev, int *grp)
 			return 0;
 		}
 	return -1;
+}
+
+int get_module_location(struct module *m, int *dev, int *grp)
+{
+	int r;
+
+	pthread_mutex_lock(&graph_lock);
+	r = find(m, dev, grp);
+	pthread_mutex_unlock(&graph_lock);
+	return r;
+}
+
+/* Where o gets its frames from, and its place among the observers there.  1: from nowhere. */
+int get_module_subject(struct module *o, int *dev, int *grp, int *place)
+{
+	struct module *s;
+	int i, r = 1;
+
+	pthread_mutex_lock(&graph_lock);
+	s = o->subject;
+	if (s) {
+		for (i = 0; i < s->nr_observers && s->observer[i].module != o; i++) ;
+		*place = i < s->nr_observers ? i : -1;
+		r = find(s, dev, grp);
+	}
+	pthread_mutex_unlock(&graph_lock);
+	return r;
 }
 
 /* ------------------------------ module ------------------------------ */
@@ -125,7 +210,7 @@ static int add_observer(struct module *m, struct module *o, struct vbm_frame **f
 
 	pthread_mutex_lock(&graph_lock);
 	i = m->nr_observers;
-	if (i < NR_OBSERVERS) {
+	if (i < NR_OBSERVERS && !is_dying(m) && !is_dying(o)) {
 		m->observer[i].module = o;
 		m->observer[i].frame = frame;
 		m->nr_observers++;
@@ -163,10 +248,50 @@ static int remove_observer(struct module *m, struct module *o)
 	return r;
 }
 
-/* waits while the queue is full */
+static void walk_begin(struct walk *w, struct module *m)
+{
+	/* the walk is on the stack: the thread must not go in the middle of it */
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &w->cancel);
+	pthread_mutex_lock(&graph_lock);
+	w->n = m->nr_observers;
+	for (int i = 0; i < w->n; i++) {
+		w->to[i] = m->observer[i].module;
+		w->frame[i] = m->observer[i].frame;
+		w->drops[i] = drops_frames(w->to[i]->group->device);
+	}
+	w->next = walks;
+	walks = w;
+	pthread_mutex_unlock(&graph_lock);
+}
+
+/* with a reference; NULL if it is gone */
+static struct module *walk_to(struct walk *w, int i)
+{
+	struct module *m;
+
+	pthread_mutex_lock(&graph_lock);
+	m = w->to[i];
+	if (m) life(m)->refs++;
+	pthread_mutex_unlock(&graph_lock);
+	return m;
+}
+
+static void walk_end(struct walk *w)
+{
+	struct walk **p = &walks;
+
+	pthread_mutex_lock(&graph_lock);
+	while (*p != w) p = &(*p)->next;
+	*p = w->next;
+	pthread_mutex_unlock(&graph_lock);
+	pthread_setcancelstate(w->cancel, NULL);
+}
+
+/* Waits while the queue is full.  A module that is being freed takes no frame any more. */
 static int put(struct module *m, struct vbm_frame **frame)
 {
 	struct vbm_frame *f = *frame;
+	int dying;
 
 	if (!f) return 0;
 #ifdef CHIP_T41
@@ -178,36 +303,45 @@ static int put(struct module *m, struct vbm_frame **frame)
 #endif
 	sem_wait(&m->empty);
 	pthread_mutex_lock(&m->lock);
-	m->wp->frame = f;
-	m->wp = m->wp->next;
-	m->count++;
+	dying = is_dying(m);
+	if (!dying) {
+		m->wp->frame = f;
+		m->wp = m->wp->next;
+		m->count++;
+	}
 	pthread_mutex_unlock(&m->lock);
+	if (dying) {
+		sem_post(&m->empty);	/* for the next one that waits */
+		if (drops_frames(m->group->device)) vbm_drop_frame(f);
+		return 0;
+	}
 	sem_post(&m->full);
 	return 0;
 }
 
 static int notify_observers(struct module *m)
 {
-	struct module *to[NR_OBSERVERS];
-	struct vbm_frame **frame[NR_OBSERVERS];
-	int n;
+	struct walk w;
 
-	/* put() may wait, and somebody may unbind meanwhile */
-	pthread_mutex_lock(&graph_lock);
-	n = m->nr_observers;
-	for (int i = 0; i < n; i++) {
-		to[i] = m->observer[i].module;
-		frame[i] = m->observer[i].frame;
+	/* put() may wait, and somebody may unbind or free an observer meanwhile */
+	walk_begin(&w, m);
+	for (int i = 0; i < w.n; i++) {
+		struct vbm_frame *f = w.frame[i] ? *w.frame[i] : NULL;
+		struct module *o;
+
+		if (!f) continue;
+		o = walk_to(&w, i);
+		if (!o) {
+			if (w.drops[i]) vbm_drop_frame(f);
+			continue;
+		}
+		if (o->put(o, w.frame[i]) < 0) {
+			vbm_drop_frame(f);
+			LOGE("Module", "%s update failed, frame->pool_idx=%d, frame->index = %d\n", o->name, f->pool, f->index);
+		}
+		module_unref(o);
 	}
-	pthread_mutex_unlock(&graph_lock);
-
-	for (int i = 0; i < n; i++) {
-		struct vbm_frame *f = frame[i] ? *frame[i] : NULL;
-
-		if (!f || to[i]->put(to[i], frame[i]) >= 0) continue;
-		vbm_drop_frame(f);
-		LOGE("Module", "%s update failed, frame->pool_idx=%d, frame->index = %d\n", to[i]->name, f->pool, f->index);
-	}
+	walk_end(&w);
 	return 0;
 }
 
@@ -257,16 +391,18 @@ struct module *AllocModule(const char *name, int extra)
 {
 	int len = strlen(name), e;
 	struct module *m;
+	struct life *l;
 
 	if (len > (int)sizeof m->name) {
 		printf("The length of name %d is longer that %d\n", len, (int)sizeof m->name);
 		return NULL;
 	}
-	m = calloc(1, sizeof *m + extra);
-	if (!m) {
+	l = calloc(1, sizeof *l + sizeof *m + extra);
+	if (!l) {
 		puts("malloc module error");
 		return NULL;
 	}
+	m = (struct module *)(l + 1);
 	/* a name of 16 characters is allowed, but needs its final 0 */
 	memcpy(m->name, name, len < (int)sizeof m->name ? len : (int)sizeof m->name - 1);
 	sem_init(&m->full, 0, 0);
@@ -285,20 +421,27 @@ struct module *AllocModule(const char *name, int extra)
 		pthread_mutex_destroy(&m->lock);
 		sem_destroy(&m->empty);
 		sem_destroy(&m->full);
-		free(m);
+		free(l);
 		return NULL;
 	}
 	return m;
 }
 
-/* The caller may forget to unbind; the original leaves pointers to the freed module then. */
+/* From here on nobody finds the module.  The caller may forget to unbind; the original leaves pointers
+ * to the freed module then. */
 static void leave_graph(struct module *m)
 {
 	pthread_mutex_lock(&graph_lock);
+	pthread_mutex_lock(&m->lock);
+	__atomic_store_n(&life(m)->dying, 1, __ATOMIC_RELEASE);
+	pthread_mutex_unlock(&m->lock);
+	for (struct walk *w = walks; w; w = w->next)
+		for (int i = 0; i < w->n; i++) if (w->to[i] == m) w->to[i] = NULL;
 	for (int i = 0; i < NR_DEVICES * NR_GROUPS; i++) {
-		struct module *s = modules[i / NR_GROUPS][i % NR_GROUPS];
+		struct module **s = &modules[i / NR_GROUPS][i % NR_GROUPS];
 
-		while (s && !detach(s, m)) ;
+		if (*s == m) *s = NULL;
+		while (*s && !detach(*s, m)) ;
 	}
 	while (m->nr_observers) detach(m, m->observer[0].module);
 	pthread_mutex_unlock(&graph_lock);
@@ -309,16 +452,20 @@ void FreeModule(struct module *m)
 	int e;
 
 	leave_graph(m);
+	sem_post(&m->empty);	/* see put() */
 	e = pthread_cancel(m->thread);
 	if (e) printf("%s: pthread_cancel error: %s\n", __func__, strerror(e));
 	pthread_join(m->thread, NULL);
+	pthread_mutex_lock(&graph_lock);
+	while (life(m)->refs) pthread_cond_wait(&unused, &graph_lock);
+	pthread_mutex_unlock(&graph_lock);
 	pthread_mutex_destroy(&m->lock);
 	sem_destroy(&m->full);
 	sem_destroy(&m->empty);
 	/* frames nobody will process; the original frees only every other one */
 	if (drops_frames(m->group->device))
 		for (; m->count > 0; m->count--, m->rp = m->rp->next) vbm_drop_frame(m->rp->frame);
-	free(m);
+	free(life(m));
 }
 
 void BindObserverToSubject(struct module *src, struct module *dst, struct vbm_frame **output)
@@ -345,14 +492,19 @@ static int pending(struct module *m)
 	return QUEUE_LEN - empty > full ? QUEUE_LEN - empty : full;
 }
 
-/* Wait until the module and all that follow it have no frame left.  On T10 to T30 a module that takes too long is passed over. */
-int flush_module_tree_sync(struct module *m)
+/* ref: m comes with a reference, which is given back before the wait for the next ones */
+static int flush_tree(struct module *m, int ref)
 {
-	for (int i = 0; pending(m) || m->busy; i++) {
+	char name[sizeof m->name + 1] = "";
+	struct walk w;
+	int r = 0;
+
+	for (int i = 0; (pending(m) || m->busy) && !is_dying(m); i++) {
 		if (i == 255) {
 #if defined CHIP_T31 || defined CHIP_T40 || defined CHIP_T41
 			LOGE("Module", "flush module:%s timeout, nr_module_empty_msg=%d in_process=%d\n",
 			     m->name, pending(m), m->busy);
+			if (ref) module_unref(m);
 			return -1;
 #else
 			break;
@@ -360,10 +512,23 @@ int flush_module_tree_sync(struct module *m)
 		}
 		usleep(20000);
 	}
-	for (int i = 0; i < m->nr_observers; i++)
-		if (flush_module_tree_sync(m->observer[i].module) < 0) {
-			LOGE("Module", "flush module:%s observer-%d error\n", m->name, i);
-			return -1;
+	memcpy(name, m->name, sizeof m->name);
+	walk_begin(&w, m);
+	if (ref) module_unref(m);
+	for (int i = 0; i < w.n && !r; i++) {
+		struct module *o = walk_to(&w, i);
+
+		if (o && flush_tree(o, 1) < 0) {
+			LOGE("Module", "flush module:%s observer-%d error\n", name, i);
+			r = -1;
 		}
-	return 0;
+	}
+	walk_end(&w);
+	return r;
+}
+
+/* Wait until the module and all that follow it have no frame left.  On T10 to T30 a module that takes too long is passed over. */
+int flush_module_tree_sync(struct module *m)
+{
+	return flush_tree(m, 0);
 }

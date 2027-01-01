@@ -31,7 +31,7 @@ T41. They expect other functions and structures.
 
 | Chip | On a camera | Compared with the closed library under emulation |
 |---|---|---|
-| T31 | yes: 2.6 hours in a camera program with this state: a recording decoded every 4.6 minutes, 20 pictures a second, no errors, no kernel messages, memory of the process from 5040 to 5096 kB and level for the last 1.8 hours, 4 restarts in one process before it; most of a day with an earlier state; H.265 and H.264 at once, 12 s; test programs | yes |
+| T31 | yes: 2.6 hours in a camera program with the first version of this pull request: a recording decoded every 4.6 minutes, 20 pictures a second, no errors, no kernel messages, memory of the process from 5040 to 5096 kB and level for the last 1.8 hours, 4 restarts in one process before it; most of a day with an earlier state; H.265 and H.264 at once, 12 s; test programs | yes |
 | T23 | yes: H.264 and JPEG, overlay, sound; 8.5 hours in a camera program without a fault, 6 restarts in one process | yes |
 | T21 | yes: two streams of H.264 in a test program; H.264, JPEG and sound in a camera program, 6 restarts in one process; 5.6 hours of 1920x1080 H.264 and sound in one process, a recording decoded about every 10 minutes: 35 of 35 checks without an error, no kernel messages, memory of the process from 4908 to 5248 kB in 3.5 hours and level after that | yes |
 | T20 | yes: short runs only: two streams in a test program with bind and unbind; H.264 1920x1080 and sound in a camera program, the device ID; the rate of pictures at 1080p was too low and is corrected, see below | yes |
@@ -53,8 +53,13 @@ closed library 12.4 in two others, without decoding errors. This was another cam
 the sensor itself gave only 12.5: the rate at 25 pictures a second is not measured. The quality of the picture was not judged, as
 the scene showed only noise.
 
-The long runs on T31 and T21, and the runs on T20 for the rate of pictures, were with these sources. They have changed a little since
-the run on T23.
+The long runs on T31 and T21, and the runs on T20 for the rate of pictures, were with the first version of this pull request. Since then
+errors with several threads and after failed calls were corrected in the graph of modules, the audio input and output and the ISP part;
+these corrections were tested under emulation, and in short runs in a camera program on T31 and T23: recordings without decoding
+errors, a snapshot, the streams started again 6 times in one process, no kernel messages. On T23 the restarts were with the sound
+switched off; with sound they fail in that camera program with the closed library, too. The faults themselves were provoked under
+emulation only, those of T40 and T41 with a simulated driver. T20 and T21 have not run with the corrections on a camera. The long
+run on T23 was with a slightly older state still.
 
 Not tried on any camera, as far as there are records: B pictures, partial frames, the second JPEG core of T41, several sensors,
 noise suppression and echo cancelling (they need `libaudioProcess.so`, which is not part of this), the cipher and ADC functions,

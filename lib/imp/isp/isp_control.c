@@ -9,6 +9,10 @@
 #include <unistd.h>
 
 #include "isp.h"
+#include "isp_use.h"
+
+struct isp_use isp_use = { .lock = PTHREAD_MUTEX_INITIALIZER };
+struct isp_tuning isp_tuning_data;
 
 #define REGS_BASE	0x13380000
 #define REGS_SIZE	0x1b000
@@ -47,20 +51,20 @@ static struct isp_tuning *tuning_or_log(const char *func, int line)
 			   "%s(%d), ispdev->tuning_state is ISPDEV_STATE_RUN\n", func, line);
 		return NULL;
 	}
-	return dev->tuning;
+	return &isp_tuning_data;
 }
 
 static int ctrl_set(int sensor, uint32_t id, uint32_t value)
 {
 	struct isp_ctrl ctrl = { id, value };
 
-	return ioctl(gISPdev->tuning_fd, ctrl_set_cmd[sensor], &ctrl);
+	return isp_tuning_ioctl(gISPdev, ctrl_set_cmd[sensor], &ctrl);
 }
 
 static int ctrl_get(int sensor, uint32_t id, uint32_t *value)
 {
 	struct isp_ctrl ctrl = { id, -1 };
-	int ret = ioctl(gISPdev->tuning_fd, ctrl_get_cmd[sensor], &ctrl);
+	int ret = isp_tuning_ioctl(gISPdev, ctrl_get_cmd[sensor], &ctrl);
 
 	if (!ret)
 		*value = ctrl.value;
@@ -390,8 +394,8 @@ static int set_fps(struct ispdev *dev, int sensor, uint32_t num, uint32_t den)
 
 	if (ret)
 		return ret;
-	dev->tuning->fps_num = num;
-	dev->tuning->fps_den = den;
+	isp_tuning_data.fps_num = num;
+	isp_tuning_data.fps_den = den;
 	set_framesource_fps(num, den);
 #if ISP_GEN >= 3
 	isp_ae_algo_notify(dev, 0, NULL);
@@ -406,9 +410,9 @@ static int get_fps(struct ispdev *dev, int sensor)
 
 	if (ret)
 		return ret;
-	dev->tuning->fps_num = val >> 16;
-	dev->tuning->fps_den = val & 0xffff;
-	set_framesource_fps(dev->tuning->fps_num, dev->tuning->fps_den);
+	isp_tuning_data.fps_num = val >> 16;
+	isp_tuning_data.fps_den = val & 0xffff;
+	set_framesource_fps(isp_tuning_data.fps_num, isp_tuning_data.fps_den);
 	return 0;
 }
 
@@ -436,8 +440,8 @@ int IMP_ISP_Tuning_GetSensorFPS##sec(uint32_t *num, uint32_t *den)		\
 	ret = get_fps(dev, sensor);						\
 	if (ret)								\
 		return ret;							\
-	*num = dev->tuning->fps_num;						\
-	*den = dev->tuning->fps_den;						\
+	*num = isp_tuning_data.fps_num;						\
+	*den = isp_tuning_data.fps_den;						\
 	return 0;								\
 }
 
@@ -492,12 +496,8 @@ int IMP_ISP_EnableTuning(void)
 		ISP_ERR("Cannot open %s\n", dev->tuning_name);
 		return -1;
 	}
-	dev->tuning = calloc(1, sizeof(*dev->tuning));
-	if (!dev->tuning) {
-		close(dev->tuning_fd);
-		dev->tuning_fd = -1;
-		return -1;
-	}
+	memset(&isp_tuning_data, 0, sizeof(isp_tuning_data));
+	dev->tuning = &isp_tuning_data;
 	dev->tuning_state = TUNING_RUN;
 	switch (map_regs(dev)) {
 	case 1:
@@ -508,7 +508,7 @@ int IMP_ISP_EnableTuning(void)
 		break;
 	}
 	get_fps(dev, 0);
-	memcpy(dev->tuning->contrast, user_contrast, sizeof(user_contrast));
+	memcpy(isp_tuning_data.contrast, user_contrast, sizeof(user_contrast));
 	IMP_ISP_Tuning_GetSharpness(&val);
 	IMP_ISP_Tuning_GetBrightness(&val);
 	IMP_ISP_Tuning_GetSaturation(&val);
@@ -528,6 +528,8 @@ int IMP_ISP_EnableTuning(void)
 int IMP_ISP_DisableTuning(void)
 {
 	struct ispdev *dev = gISPdev;
+	void *regs;
+	int fd;
 
 	if (!dev)
 		return 0;
@@ -535,16 +537,19 @@ int IMP_ISP_DisableTuning(void)
 	for (int i = ISP_DAEMON_JOBS - 1; i >= 0; i--)
 		isp_tuning_deamon_func_del(isp_daemon_jobs[i].name, isp_daemon_jobs[i].func);
 	isp_tuning_deamon_deinit();
-	if (dev->tuning) {
-		free(dev->tuning);
-		dev->tuning = NULL;
-		close(dev->tuning_fd);
-		dev->tuning_fd = -1;
-	}
-	if (dev->regs) {
-		munmap(dev->regs, REGS_SIZE);
+	pthread_mutex_lock(&isp_use.lock);
+	fd = dev->tuning ? dev->tuning_fd : -1;
+	regs = dev->regs;
+	dev->tuning = NULL;
+	dev->tuning_fd = -1;
+	dev->regs = NULL;
+	pthread_mutex_unlock(&isp_use.lock);
+	isp_use_wait();
+	if (fd >= 0)
+		close(fd);
+	if (regs) {
+		munmap(regs, REGS_SIZE);
 		close(dev->mem_fd);
-		dev->regs = NULL;
 		dev->mem_fd = 0;
 	}
 	dev->tuning_state = 0;

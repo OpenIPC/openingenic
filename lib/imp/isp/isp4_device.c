@@ -301,11 +301,35 @@ static int isp_give_bin_path(int sensor)
 	return ret;
 }
 
+/*
+ * After an error behind REGISTER_SENSOR: the driver forgets the sensor again, so that the call can be
+ * repeated; the original leaves it there, and DelSensor refuses.  The driver looks for the name alone:
+ * one that another sensor has stays.
+ */
+static void isp_add_undo(int sensor, IMPSensorInfo *info, int selected)
+{
+	struct ispdev *dev = gISPdev;
+	struct isp_initarg sel = { 0, sensor };
+	struct isp_sensor *s = &dev->sensor[sensor];
+
+	if (selected)
+		ioctl(dev->fd, ISPIOC_S_INPUT, &sel);
+	for (int i = 0; i < ISP_SENSORS; i++)
+		if (i != sensor && dev->sensor[i].state >= ISP_ADDED &&
+		    !strncmp(dev->sensor[i].info.name, info->name, sizeof(info->name)))
+			return;
+	if (ioctl(dev->fd, ISPIOC_RELEASE_SENSOR, info))
+		return;		/* it may still use the memory; Close frees that */
+	memset(&s->info, 0, sizeof(s->info));
+	isp_sensor_free(s);
+}
+
 int IMP_ISP_AddSensor(int sensor, IMPSensorInfo *info)
 {
 	struct ispdev *dev = gISPdev;
 	struct isp_initarg sel = { 1, sensor };
 	struct isp_sensor *s;
+	int selected = 0, undo;
 	int ret;
 
 	/* the original writes to it before it looks */
@@ -315,6 +339,7 @@ int IMP_ISP_AddSensor(int sensor, IMPSensorInfo *info)
 	if (ret)
 		return ret;
 	s = &dev->sensor[sensor];
+	undo = s->state < ISP_ADDED;	/* T41 goes on with one that is there */
 	if (s->state == ISP_ADDED)
 		ISP_MISUSED("MSG: sensor is init, please call 'IMP_ISP_DelSensor' firstly!\n");
 	if (s->state > ISP_ADDED)
@@ -327,24 +352,31 @@ int IMP_ISP_AddSensor(int sensor, IMPSensorInfo *info)
 				info->name);
 	ret = isp_give_bin_path(sensor);
 	if (ret)
-		return ret;
-	if (isp_find_sensor(dev, info->name) == -1)
-		return ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: sensor[%s] hasn't been added!\n",
-				info->name);
-	if (ioctl(dev->fd, ISPIOC_S_INPUT, &sel))
-		return ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: Failed to select sensor[%s]!\n",
-				info->name);
+		goto fail;
+	if (isp_find_sensor(dev, info->name) == -1) {
+		ret = ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: sensor[%s] hasn't been added!\n",
+			       info->name);
+		goto fail;
+	}
+	if (ioctl(dev->fd, ISPIOC_S_INPUT, &sel)) {
+		ret = ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: Failed to select sensor[%s]!\n",
+			       info->name);
+		goto fail;
+	}
+	selected = 1;
 	s->info = *info;
 #ifdef CHIP_T40
 	if (s->bypass < BYPASS_NONE) {
 		sel.enable = s->bypass;
-		if (ioctl(dev->fd, ISPIOC_BYPASS, &sel))
-			return ISP_FAIL(ISP_E_IOCTL, "MSG: TISP_VIDIOC_BYPASS_SENSOR error!\n");
+		if (ioctl(dev->fd, ISPIOC_BYPASS, &sel)) {
+			ret = ISP_FAIL(ISP_E_IOCTL, "MSG: TISP_VIDIOC_BYPASS_SENSOR error!\n");
+			goto fail;
+		}
 	}
 #endif
 	ret = BUFFER_GIVE(sensor, &s->ncubuf, &use_mdns);
 	if (ret)
-		return ret;
+		goto fail;
 #ifdef CHIP_T41
 	if (s->wdr || s->wdr_open)
 #else
@@ -352,17 +384,21 @@ int IMP_ISP_AddSensor(int sensor, IMPSensorInfo *info)
 #endif
 		ret = BUFFER_GIVE(sensor, &s->wdrbuf, &use_wdr);
 	if (ret)
-		return ret;
+		goto fail;
 #ifdef CHIP_T40
 	/* one for all sensors, with the last one */
 	if (dev->mode.dual_mode > 1 && dev->mode.sensors == sensor + 1u) {
 		ret = BUFFER_GIVE(sensor, &dev->dualbuf, &use_dual);
 		if (ret)
-			return ret;
+			goto fail;
 	}
 #endif
 	s->state = ISP_ADDED;
 	return 0;
+fail:
+	if (undo)
+		isp_add_undo(sensor, info, selected);
+	return ret;
 }
 
 int IMP_ISP_DelSensor(int sensor, IMPSensorInfo *info)
@@ -399,10 +435,14 @@ int IMP_ISP_EnableSensor(int sensor, IMPSensorInfo *info)
 {
 	struct ispdev *dev = gISPdev;
 	struct isp_initarg arg = { 1, sensor };
+	struct isp_initarg off = { 0, sensor };
 	int ret = ISP_CHECK(sensor, info, ISP_ARG | ISP_OWN);
+	int undo;
 
 	if (ret)
 		return ret;
+	/* what was started before an error stops again; not on T41 a sensor that ran already */
+	undo = dev->sensor[sensor].state < ISP_RUN;
 	if (dev->sensor[sensor].state >= ISP_RUN)
 		ISP_MISUSED("MSG: Do not enable sensor repeatedly!\n");
 	/* once: the functions are gone when the thread runs */
@@ -419,12 +459,23 @@ int IMP_ISP_EnableSensor(int sensor, IMPSensorInfo *info)
 		return ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: sensor index is wrong!\n");
 	if (ioctl(dev->fd, ISPIOC_STREAMON, &arg))
 		return ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: Failed to enable sensor!\n");
-	if (ioctl(dev->fd, ISPIOC_CREATE_LINKS, &arg))
-		return ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: Failed to Get sensor info!\n");
-	if (ioctl(dev->fd, ISPIOC_LINKS_STREAMON, &arg))
-		return ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: Failed to enable sensor!\n");
+	if (ioctl(dev->fd, ISPIOC_CREATE_LINKS, &arg)) {
+		ret = ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: Failed to Get sensor info!\n");
+		goto stream_off;
+	}
+	if (ioctl(dev->fd, ISPIOC_LINKS_STREAMON, &arg)) {
+		ret = ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: Failed to enable sensor!\n");
+		goto links_off;
+	}
 	dev->sensor[sensor].state += ISP_RUN;
 	return 0;
+links_off:
+	if (undo)
+		ioctl(dev->fd, ISPIOC_DESTROY_LINKS, &off);
+stream_off:
+	if (undo)
+		ioctl(dev->fd, ISPIOC_STREAMOFF, &off);
+	return ret;
 }
 
 int IMP_ISP_DisableSensor(int sensor)
@@ -458,6 +509,11 @@ int IMP_ISP_DisableSensor(int sensor)
 		return ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: Failed to Get sensor info!\n");
 	if (arg.sensor == -1)
 		return ISP_FAIL(ISP_E_NOT_PERMITTED, "MSG: sensor hasn't been added!\n");
+	/*
+	 * The driver gives its place in the list of sensors, which changes when another one is added or
+	 * deleted.  This one was started with its own number; the original stops what it is told.
+	 */
+	arg.sensor = sensor;
 	if (sensor < ISP_ALGOS && isp_ae_algo_on[sensor])
 		IMP_ISP_SetAeAlgoFunc_close(sensor);
 	if (sensor < ISP_ALGOS && isp_awb_algo_on[sensor])

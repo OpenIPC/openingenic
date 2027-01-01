@@ -51,7 +51,7 @@ int IMP_ISP_Tuning_SetDrawBlock(int sensor, struct isp_draw_block *attr)
 	ret = BLOCK_SET(CID_DRAW, attr, "DRAW_ATTR");
 	/* the original also keeps what the driver refused */
 	if (!ret)
-		gISPdev->tuning->draw = *attr;
+		isp_tuning_data.draw = *attr;
 	return ret;
 }
 
@@ -67,7 +67,7 @@ int IMP_ISP_Tuning_GetDrawBlock(int sensor, struct isp_draw_block *attr)
 		return ret;
 	/* the original reads behind its tuning struct for the others */
 	if (!attr->index)
-		set = gISPdev->tuning->draw;
+		set = isp_tuning_data.draw;
 	attr->is_yuv = set.is_yuv;
 	memcpy(attr->color.rgb, set.color.rgb, sizeof(set.color.rgb));
 	return 0;
@@ -78,8 +78,8 @@ static struct isp_mask_block *mask_place(const struct isp_mask_block *attr)
 {
 	unsigned int i = attr->channel * attr->index;
 
-	return i < sizeof(gISPdev->tuning->mask) / sizeof(gISPdev->tuning->mask[0]) ?
-	       &gISPdev->tuning->mask[i] : NULL;
+	return i < sizeof(isp_tuning_data.mask) / sizeof(isp_tuning_data.mask[0]) ?
+	       &isp_tuning_data.mask[i] : NULL;
 }
 
 int IMP_ISP_Tuning_SetMaskBlock(int sensor, struct isp_mask_block *attr)
@@ -133,7 +133,7 @@ int IMP_ISP_SetDrawAttr(int sensor, struct isp_draw_unit *attr)
 	ret = BLOCK_SET(CID_DRAW, attr, "DRAW_ATTR");
 	/* the original also keeps what the driver refused */
 	if (!ret)
-		memcpy(gISPdev->tuning->draw[sensor], attr, sizeof(gISPdev->tuning->draw[sensor]));
+		memcpy(isp_tuning_data.draw[sensor], attr, sizeof(isp_tuning_data.draw[sensor]));
 	return ret;
 }
 
@@ -146,7 +146,7 @@ int IMP_ISP_GetDrawAttr(int sensor, struct isp_draw_unit *attr)
 	if (ret)
 		return ret;
 	for (int i = 0; i < ISP_DRAWS; i++) {
-		const struct isp_draw_unit *set = &gISPdev->tuning->draw[sensor][i];
+		const struct isp_draw_unit *set = &isp_tuning_data.draw[sensor][i];
 
 		attr[i].is_yuv = set->is_yuv;
 		/* else the original writes to the block before, or to nowhere */
@@ -167,7 +167,7 @@ int IMP_ISP_Tuning_SetMask(int sensor, struct isp_mask_unit *attr)
 			color_to_yuv(&attr[i].color);
 	ret = BLOCK_SET(CID_MASK, attr, "MASK_CONTROL");
 	if (!ret)
-		memcpy(gISPdev->tuning->mask[sensor], attr, sizeof(gISPdev->tuning->mask[sensor]));
+		memcpy(isp_tuning_data.mask[sensor], attr, sizeof(isp_tuning_data.mask[sensor]));
 	return ret;
 }
 
@@ -180,7 +180,7 @@ int IMP_ISP_Tuning_GetMask(int sensor, struct isp_mask_unit *attr)
 	if (ret)
 		return ret;
 	for (int i = 0; i < ISP_MASKS; i++) {
-		const struct isp_mask_unit *set = &gISPdev->tuning->mask[sensor][i];
+		const struct isp_mask_unit *set = &isp_tuning_data.mask[sensor][i];
 
 		attr[i].is_yuv = set->is_yuv;
 		memcpy(attr[i].color.rgb, set->color.rgb, sizeof(set->color.rgb));

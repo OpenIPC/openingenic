@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "isp.h"
+#include "isp_use.h"
 
 #define MASK_FILE	"/tmp/isp_tuning_func"
 #if ISP_GEN > 0
@@ -298,8 +299,8 @@ static int isp_tuning_func_contrast_judge(void *arg)
 	if (!total_gain || total_gain == last_gain)
 		return 0;
 	last_gain = total_gain;
-	ctrl.value = dev->tuning->contrast[0] | total_gain << 8;
-	return ioctl(dev->tuning_fd, VIDIOC_S_CTRL_, &ctrl);
+	ctrl.value = isp_tuning_data.contrast[0] | total_gain << 8;
+	return isp_tuning_ioctl(dev, VIDIOC_S_CTRL_, &ctrl);
 }
 
 static int isp_tuning_func_update_total_gain(void *arg)

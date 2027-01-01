@@ -89,6 +89,9 @@ struct group *create_group(int dev, int grp, const char *name, int (*update)(str
 int destroy_group(struct group *, int dev);
 struct module *get_module(int dev, int grp);
 int get_module_location(struct module *, int *dev, int *grp);
+int get_module_subject(struct module *, int *dev, int *grp, int *place);
+struct module *module_ref(int dev, int grp);
+void module_unref(struct module *);
 void clear_all_modules(void);
 struct module *AllocModule(const char *name, int extra);
 void FreeModule(struct module *);

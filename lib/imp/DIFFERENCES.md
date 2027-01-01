@@ -33,6 +33,9 @@ version README.md names.
 - T41: `IMP_FlushCache()` with less than 1 MiB flushes the whole cache. Closed: with kernel 4.4 the kernel crashes, as its driver takes
   the program's address for a physical one. *Shown in the kernel's source, not on a camera.*
 
+- A group can be destroyed while others bind it, send it frames or wait for it: who waits for a place in its queue comes back, and the
+  frame is given back. Closed: a wait without end, or a crash.
+
 ## ISP
 
 - `IMP_ISP_Open()` after a failed one tries again; closed: it returns 0 without a device.
@@ -43,6 +46,13 @@ version README.md names.
 - T40: threads of the second camera can be stopped; camera 3 is refused where there are only 0 to 2.
 - T41: tuning can be used again after `Close` and `Open`. `RowControl` a second time with a larger picture is an error.
   Raw pictures without the size of the sensor are an error.
+
+- `IMP_ISP_DisableTuning()` while other threads use the tuning: their calls end as usual or with an error. It waits up to a
+  second for them. Closed: a crash, or the call reaches another file.
+- T40, T41: after an error in `IMP_ISP_AddSensor()` or `EnableSensor()` what was done is taken back, and the call can be repeated.
+  Closed: the driver keeps the sensor or the stream, and `DelSensor` and `DisableSensor` refuse (T40).
+- T40, T41: `IMP_ISP_DisableSensor()` stops the sensor it is called for. Closed: the one the driver names, which can be another one
+  after sensors were added or deleted in another order. *These two: with a simulated driver only.*
 
 Kept: `Close` with a sensor still added keeps its memory. `SetMask` changes the caller's colours to YUV.
 
@@ -60,6 +70,9 @@ Kept: `Close` with a sensor still added keeps its memory. `SetMask` changes the 
 - T10, T20: `DisableChn` waits until nobody holds a frame. The source chosen with `SetSource` stays after `CreateChn`.
 - T40, T41: frames come back after an error of the 2D unit; `GetFrameEx` ends when the channel is switched off.
 - T41: `QueueBuffer` refuses a frame twice or one that is not of this channel.
+
+Kept: T10 to T31, a YUYV extension channel whose size is not that of its source logs an error and still gives the frame, with the old
+contents of its memory.
 
 T23, both libraries: with more than 4 pictures of delay no picture comes, and `EnableChn` does not say so (seen on a camera
 with Ingenic's driver).
@@ -159,6 +172,9 @@ UUID. `GetH264TransCfg` always answers the same. `IMP_Encoder_PollingModuleStrea
   crashes. If the driver's parameter cannot be read, ours goes on as the closed one. *Seen under emulation, not on a camera.*
 - T31 with musl: `IMP_DMIC_EnableChn()` returns; closed, it hangs. *Under emulation only.*
 
+- `IMP_AO_DisableChn()` while another thread is in `SendFrame` or `FlushChnBuf`: that frame is dropped. Closed: it is written to
+  memory already given back.
+
 Kept: `PollingFrame` and `PollingStream` ignore their time limit. `GetStream` of AENC and ADEC with NOBLOCK returns 0 without data.
 G.726 of AENC and ADEC has 16 kbit/s, on T23, T40 and T41 32 kbit/s.
 
@@ -176,7 +192,7 @@ G.726 of AENC and ADEC has 16 kbit/s, on T23, T40 and T41 32 kbit/s.
 - `SU_Key_OpenEvent()` without a key device is an error.
 - `SetTime` and `SetAlarm` set weekday and day of the year to 0; closed: whatever was on the stack.
 
-Kept: a second key cannot be disabled with `SU_Key_DisableEvent()`. `PollingAlarm` returns 0 after a timeout and after an error.
+Kept: `SU_CIPHER_ConfigHandle()` and the calls after it take every handle in range, also one that was never created. A second key cannot be disabled with `SU_Key_DisableEvent()`. `PollingAlarm` returns 0 after a timeout and after an error.
 
 ## libalog
 

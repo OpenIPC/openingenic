@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "isp.h"
+#include "isp_use.h"
 
 #if ISP_GEN < 3
 
@@ -31,13 +32,13 @@ static int ctrl_set(struct ispdev *dev, uint32_t id, uint32_t value)
 {
 	struct isp_ctrl ctrl = { id, value };
 
-	return ioctl(dev->tuning_fd, VIDIOC_S_CTRL_, &ctrl);
+	return isp_tuning_ioctl(dev, VIDIOC_S_CTRL_, &ctrl);
 }
 
 static int ctrl_get(struct ispdev *dev, uint32_t id, uint32_t *value)
 {
 	struct isp_ctrl ctrl = { id, -1 };
-	int ret = ioctl(dev->tuning_fd, VIDIOC_G_CTRL_, &ctrl);
+	int ret = isp_tuning_ioctl(dev, VIDIOC_G_CTRL_, &ctrl);
 
 	if (!ret)
 		*value = ctrl.value;
@@ -176,7 +177,7 @@ int IMP_ISP_Tuning_SetRawDRC(const struct isp_raw_drc *attr)
 
 	if (!dev || !attr)
 		return -1;
-	drc = &dev->tuning->drc;
+	drc = &isp_tuning_data.drc;
 	if (drc->mode != attr->mode) {
 		ret = ctrl_set(dev, CID_DRC_MODE, attr->mode);
 		if (!ret)
@@ -211,7 +212,7 @@ int IMP_ISP_Tuning_GetRawDRC(struct isp_raw_drc *attr)
 		return -1;
 	ret = isp_tuning_ctrl(dev, TUNING_GET, CID_DRC_ATTR, 0, &val);
 	if (!ret)
-		dev->tuning->drc = *attr;
+		isp_tuning_data.drc = *attr;
 #if ISP_GEN == 0
 	uint8_t image[IMAGE_ATTR_SIZE] __attribute__((aligned(4))) = { 0 };
 
@@ -394,11 +395,11 @@ int IMP_ISP_Tuning_SetWDRAttr(int mode)
 
 	if (!dev)
 		return -1;
-	if (dev->tuning->wdr == mode)
+	if (isp_tuning_data.wdr == mode)
 		return 0;
 	ret = ctrl_set(dev, CID_WDR, mode);
 	if (!ret)
-		dev->tuning->wdr = mode;
+		isp_tuning_data.wdr = mode;
 	return ret;
 }
 
@@ -410,8 +411,8 @@ int IMP_ISP_Tuning_GetWDRAttr(int *mode)
 
 	if (!dev || !mode)
 		return -1;
-	ret = ctrl_get(dev, CID_WDR, (uint32_t *)&dev->tuning->wdr);
-	*mode = dev->tuning->wdr;
+	ret = ctrl_get(dev, CID_WDR, (uint32_t *)&isp_tuning_data.wdr);
+	*mode = isp_tuning_data.wdr;
 	return ret;
 }
 
@@ -420,26 +421,42 @@ int IMP_ISP_Tuning_GetWDRAttr(int *mode)
 #define AF_THRESHOLD	0x884
 #define AF_THRESHOLD_ON	0x88c
 
+/* the registers or NULL; isp_use_end() after it in any case */
+static uint8_t *use_regs(void)
+{
+	uint8_t *regs;
+
+	pthread_mutex_lock(&isp_use.lock);
+	regs = gISPdev ? gISPdev->regs : NULL;
+	isp_use.users++;
+	pthread_mutex_unlock(&isp_use.lock);
+	return regs;
+}
+
 int IMP_ISP_Tuning_SetAFThreshold(uint16_t threshold)
 {
-	uint8_t *regs = gISPdev ? gISPdev->regs : NULL;
+	uint8_t *regs = use_regs();
 
-	if (!regs)
-		return -1;
-	*(volatile uint16_t *)(regs + AF_THRESHOLD_ON) = 1;
-	*(volatile uint16_t *)(regs + AF_THRESHOLD) = threshold;
-	return 0;
+	if (regs) {
+		*(volatile uint16_t *)(regs + AF_THRESHOLD_ON) = 1;
+		*(volatile uint16_t *)(regs + AF_THRESHOLD) = threshold;
+	}
+	isp_use_end();
+	return regs ? 0 : -1;
 }
 
 int IMP_ISP_Tuning_GetAFMetrices(uint16_t *metrics)
 {
-	uint8_t *regs = gISPdev ? gISPdev->regs : NULL;
+	uint8_t *regs = use_regs();
+	int ret = -1;
 
 	/* the original writes through NULL */
-	if (!regs || !metrics)
-		return -1;
-	*metrics = *(volatile uint32_t *)(regs + AF_METRICS);
-	return 0;
+	if (regs && metrics) {
+		*metrics = *(volatile uint32_t *)(regs + AF_METRICS);
+		ret = 0;
+	}
+	isp_use_end();
+	return ret;
 }
 
 #if ISP_GEN == 0
@@ -447,14 +464,15 @@ int IMP_ISP_Tuning_GetAFMetrices(uint16_t *metrics)
 
 int IMP_ISP_Tuning_SetMeshShadingScale(uint32_t scale)
 {
-	uint8_t *regs = gISPdev ? gISPdev->regs : NULL;
+	uint8_t *regs = use_regs();
 	volatile uint32_t *reg;
 
-	if (!regs)
-		return -1;
-	reg = (volatile uint32_t *)(regs + MESH_SHADING);
-	*reg = (*reg & ~(7 << 2)) | (scale & 7) << 2;
-	return 0;
+	if (regs) {
+		reg = (volatile uint32_t *)(regs + MESH_SHADING);
+		*reg = (*reg & ~(7 << 2)) | (scale & 7) << 2;
+	}
+	isp_use_end();
+	return regs ? 0 : -1;
 }
 #endif
 #endif
@@ -465,11 +483,11 @@ static int temper_mode(struct ispdev *dev, int mode)
 {
 	int ret;
 
-	if (dev->tuning->temper.mode == mode)
+	if (isp_tuning_data.temper.mode == mode)
 		return 0;
 	ret = ctrl_set(dev, CID_TEMPER_MODE, mode);
 	if (!ret)
-		dev->tuning->temper.mode = mode;
+		isp_tuning_data.temper.mode = mode;
 	return ret;
 }
 
@@ -487,9 +505,9 @@ static int temper_strength(struct ispdev *dev, uint32_t cid, uint32_t val, uint8
 	int ret = isp_tuning_ctrl(dev, TUNING_SET, cid, 0, &val);
 
 	if (!ret) {
-		dev->tuning->temper.strength = strength;
+		isp_tuning_data.temper.strength = strength;
 #if ISP_GEN == 1
-		dev->tuning->strength_unknown = 0;
+		isp_tuning_data.strength_unknown = 0;
 #endif
 	}
 	return ret;
@@ -497,10 +515,10 @@ static int temper_strength(struct ispdev *dev, uint32_t cid, uint32_t val, uint8
 
 static int strength_unknown(struct ispdev *dev)
 {
-#if ISP_GEN == 1
-	return dev->tuning->strength_unknown;
-#else
 	(void)dev;
+#if ISP_GEN == 1
+	return isp_tuning_data.strength_unknown;
+#else
 	return 0;
 #endif
 }
@@ -519,7 +537,7 @@ int IMP_ISP_Tuning_SetTemperDnsCtl(const struct isp_temper *attr)
 	ret = temper_mode(dev, attr->mode);
 	if (ret || attr->mode != TEMPER_MANUAL)
 		return ret;
-	if (attr->strength == dev->tuning->temper.strength && !strength_unknown(dev))
+	if (attr->strength == isp_tuning_data.temper.strength && !strength_unknown(dev))
 		return 0;
 	return temper_strength(dev, CID_TEMPER_MANUAL, attr->strength, attr->strength);
 }
@@ -540,8 +558,8 @@ int IMP_ISP_Tuning_SetTemperDnsAttr(const struct isp_temper *attr)
 	ret = SIMPLE_PTR(TUNING_SET, CID_TEMPER_STRENGTH, attr, TEMPER_ERROR);
 	/* the original also remembers what the driver refused */
 	if (!ret) {
-		dev->tuning->temper = *attr;
-		dev->tuning->strength_unknown = 0;
+		isp_tuning_data.temper = *attr;
+		isp_tuning_data.strength_unknown = 0;
 	}
 	return ret;
 #else
@@ -572,7 +590,7 @@ int IMP_ISP_Tuning_GetTemperDnsAttr(struct isp_temper *attr)
 		return -1;
 	if (SIMPLE_PTR(TUNING_GET, CID_TEMPER_STRENGTH, attr, TEMPER_ERROR))
 		return -1;
-	dev->tuning->temper = *attr;
+	isp_tuning_data.temper = *attr;
 	return 0;
 }
 #elif ISP_GEN == 0
@@ -585,11 +603,11 @@ int IMP_ISP_Tuning_GetTemperDnsAttr(struct isp_temper *attr)
 
 	if (!dev || !attr)
 		return -1;
-	ctrl_get(dev, CID_TEMPER_MODE, (uint32_t *)&dev->tuning->temper.mode);
+	ctrl_get(dev, CID_TEMPER_MODE, (uint32_t *)&isp_tuning_data.temper.mode);
 	/* the old way to ask; what comes is not used */
 	val = TEMPER_ARG(attr);
 	isp_tuning_ctrl(dev, TUNING_GET, CID_TEMPER_STRENGTH, 0, &val);
-	*attr = dev->tuning->temper;
+	*attr = isp_tuning_data.temper;
 	ret = image_attr(TUNING_GET, image, TEMPER_ERROR, __func__, __LINE__);
 	attr->mode = image[TEMPER_BY_HAND] ? TEMPER_MANUAL : TEMPER_AUTO;
 	attr->strength = image[TEMPER_VALUE];
@@ -607,11 +625,11 @@ int IMP_ISP_Tuning_GetTemperDnsAttr(struct isp_temper *attr)
 
 	if (!dev || !attr)
 		return -1;
-	ctrl_get(dev, CID_TEMPER_MODE, (uint32_t *)&dev->tuning->temper.mode);
+	ctrl_get(dev, CID_TEMPER_MODE, (uint32_t *)&isp_tuning_data.temper.mode);
 	ret = isp_tuning_ctrl(dev, TUNING_GET, CID_TEMPER_STRENGTH, 0, &val);
 	if (!ret)
-		dev->tuning->temper.strength = val;
-	*attr = dev->tuning->temper;
+		isp_tuning_data.temper.strength = val;
+	*attr = isp_tuning_data.temper;
 	return ret;
 }
 #endif
@@ -722,7 +740,7 @@ int IMP_ISP_Tuning_SetISPRunningMode(int mode)
 		ISP_ERR(NO_DEV);
 		return -1;
 	}
-	tuning = dev->tuning;
+	tuning = &isp_tuning_data;
 	pthread_mutex_lock(&isp_mode_mutex);
 #ifdef ISP_HAS_NCU
 	if (mode == 0)

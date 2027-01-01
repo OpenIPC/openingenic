@@ -44,6 +44,7 @@ static struct ao {
 	pthread_mutex_t vol_lock;
 
 	struct audio_buf *abuf;
+	struct audio_buf *playing, *filling;	/* the thread and a sender have a buffer of it */
 	int total, free, busy;	/* busy includes the buffer being written */
 	int writing;
 	int waiting;		/* the thread waits for a filled half of the queue */
@@ -120,6 +121,15 @@ static struct audio_node *next_node(void)
 	return n;
 }
 
+/*
+ * With ao.lock held: free the buffers of a channel that was disabled, unless
+ * the thread or a sender still has one of them; then the last one does it.
+ */
+static void retire(struct audio_buf *abuf)
+{
+	if (abuf && abuf != ao.playing && abuf != ao.filling) audio_buf_free(abuf);
+}
+
 static void write_all(char *buf, int len)
 {
 	int n;
@@ -148,7 +158,7 @@ static void *_ao_play_thread(void *arg)
 			wait_5s(&ao.work, &ao.lock);
 			continue;
 		}
-		abuf = ao.abuf;
+		abuf = ao.playing = ao.abuf;
 		ao.writing = 1;
 		pthread_mutex_unlock(&ao.lock);
 
@@ -157,9 +167,10 @@ static void *_ao_play_thread(void *arg)
 
 		pthread_mutex_lock(&ao.lock);
 		ao.writing = 0;
+		ao.playing = 0;
 		if (abuf != ao.abuf) {
 			/* fix: the channel was disabled during a long write */
-			audio_buf_free(abuf);
+			retire(abuf);
 			continue;
 		}
 		audio_buf_put_node(abuf, n, ABUF_FREE);
@@ -356,12 +367,16 @@ int IMP_AO_EnableChn(int dev, int chn)
 		return 0;
 	}
 	CHECK_CHN(chn);
+	/* a sender of the channel before this one may still be at work */
+	pthread_mutex_lock(&ao.send_lock);
 	/* fix: a second call lost the buffers of the first */
 	if (ao.chn_enabled) goto done;
 
 	size = 2 * ao.attr.numPerFrm;
+	free(ao.cache);		/* when a DisableChn is not through yet */
 	ao.cache = _ao_alloc_buf(size);
 	if (!ao.cache) {
+		pthread_mutex_unlock(&ao.send_lock);
 		ERR("line:%d,ao play alloc buf failed.\n", __LINE__);
 		return -1;
 	}
@@ -381,6 +396,7 @@ int IMP_AO_EnableChn(int dev, int chn)
 		/* fix: the lock stayed held, the next call hung, and the cache was lost */
 		free(ao.cache);
 		ao.cache = 0;
+		pthread_mutex_unlock(&ao.send_lock);
 		return -1;
 	}
 	ao.total = ao.free = ao.attr.frmNum;
@@ -393,6 +409,7 @@ int IMP_AO_EnableChn(int dev, int chn)
 	pthread_cond_signal(&ao.work);
 	pthread_mutex_unlock(&ao.lock);
 done:
+	pthread_mutex_unlock(&ao.send_lock);
 	INFO("EXIT AO Ch Enable: %d:%d\n", dev, chn);
 	return 0;
 }
@@ -424,18 +441,20 @@ int IMP_AO_DisableChn(int dev, int chn)
 
 	/*
 	 * fix: the buffers were freed twice by a second call, under a sender
-	 * that waits, and while the thread was still writing one of them
+	 * that waits or fills one, and while the thread was still writing one
 	 */
 	abuf = ao.abuf;
 	ao.abuf = 0;
-	if (abuf && !ao.writing) audio_buf_free(abuf);
+	retire(abuf);
 	pthread_cond_broadcast(&ao.emptybuf);
 	pthread_cond_broadcast(&ao.drained);
 	pthread_mutex_unlock(&ao.lock);
 
 	pthread_mutex_lock(&ao.send_lock);
-	free(ao.cache);
-	ao.cache = 0;
+	if (!ao.chn_enabled) {
+		free(ao.cache);
+		ao.cache = 0;
+	}
 	pthread_mutex_unlock(&ao.send_lock);
 	INFO("EXIT AO Ch Disable: %d:%d\n", dev, chn);
 	return 0;
@@ -505,7 +524,10 @@ int IMP_AO_CacheSwitch(int dev, int chn, int cache_en)
 
 /* ---- frames ---- */
 
-/* 0 when there is none and block is NOBLOCK, or when the channel goes away. */
+/*
+ * 0 when there is none and block is NOBLOCK, or when the channel goes away.
+ * Else the buffers stay until give_buf().
+ */
 static struct audio_node *_ao_get_emptybuf(IMPBlock block)
 {
 	struct audio_node *n = 0;
@@ -515,6 +537,7 @@ static struct audio_node *_ao_get_emptybuf(IMPBlock block)
 		if (wait_5s(&ao.emptybuf, &ao.lock) == ETIMEDOUT)
 			WARN("Audio Out Send Wait timeout\n");
 	}
+	if (n) ao.filling = ao.abuf;
 	pthread_mutex_unlock(&ao.lock);
 	return n;
 }
@@ -534,10 +557,19 @@ static struct ao_info *fill(struct audio_node *n)
 	return info;
 }
 
-/* With ao.lock held. */
-static void queue(struct audio_node *n)
+/* With ao.lock held: the buffer goes to the thread, or back if there is nothing in it. */
+static void give_buf(struct audio_node *n, int full)
 {
-	audio_buf_put_node(ao.abuf, n, ABUF_FULL);
+	struct audio_buf *abuf = ao.filling;
+
+	ao.filling = 0;
+	if (abuf != ao.abuf) {
+		/* fix: the channel was disabled meanwhile, and perhaps enabled again */
+		retire(abuf);
+		return;
+	}
+	audio_buf_put_node(abuf, n, full ? ABUF_FULL : ABUF_FREE);
+	if (!full) return;
 	ao.free--;
 	ao.busy++;
 	pthread_cond_signal(&ao.work);
@@ -551,8 +583,6 @@ static int send_cache(const char *buf, int len, IMPBlock block)
 	int r = 0;
 
 	if (!n) return -1;
-	/* fix: disabled and enabled again while waiting */
-	if (!ao.cache) return -1;
 	memcpy(ao.cache_ptr, buf, ao.cache_left);
 	pcm_dump_write(&dump, ao.cache, ao.cache_size, 0);
 
@@ -583,13 +613,13 @@ static int send_cache(const char *buf, int len, IMPBlock block)
 	pthread_mutex_lock(&ao.lock);
 	pcm_dump_write(&dump, info->buf, info->len, 1);
 	pcm_dump_next(&dump);
-	if (ao.abuf) queue(n);
+	give_buf(n, 1);
 	pthread_mutex_unlock(&ao.lock);
 	return 0;
 fail:
 	/* fix: the buffer was lost and the lock of the effect stayed held */
 	pthread_mutex_lock(&ao.lock);
-	if (ao.abuf) audio_buf_put_node(ao.abuf, n, ABUF_FREE);
+	give_buf(n, 0);
 	pthread_mutex_unlock(&ao.lock);
 	return -1;
 }
@@ -656,7 +686,7 @@ int IMP_AO_FlushChnBuf(int dev, int chn)
 	pthread_mutex_lock(&ao.lock);
 	ao.waiting = 0;
 	/* fix: nothing was queued but counted when there was no buffer */
-	if (n && ao.abuf) queue(n);
+	if (n) give_buf(n, 1);
 	pthread_mutex_unlock(&ao.send_lock);
 	if (ao.busy && ao.abuf) {
 		if (wait_5s(&ao.drained, &ao.lock) == ETIMEDOUT)

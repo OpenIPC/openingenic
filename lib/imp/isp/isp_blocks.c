@@ -66,7 +66,7 @@ static int set_draw(int sensor, struct isp_draw_block *attr, const char *func, i
 	ret = block_ctrl(TUNING_SET, CID_DRAW_BLOCK, sensor, attr, "DRAW", func, line);
 	/* the original also keeps what the driver refused */
 	if (!ret)
-		gISPdev->tuning->draw = *attr;
+		isp_tuning_data.draw = *attr;
 	return ret;
 }
 
@@ -82,7 +82,7 @@ static int get_draw(int sensor, struct isp_draw_block *attr, const char *func, i
 		return ret;
 	/* the original reads at the place of any number */
 	if (!sensor && !attr->index)
-		set = gISPdev->tuning->draw;
+		set = isp_tuning_data.draw;
 	attr->is_yuv = set.is_yuv;
 	memcpy(attr->color.rgb, set.color.rgb, sizeof(set.color.rgb));
 	return 0;
@@ -93,7 +93,7 @@ static struct isp_mask_block *mask_place(const struct isp_mask_block *attr)
 {
 	unsigned int n = attr->channel * attr->index;
 
-	return n < ISP_MASKS ? &gISPdev->tuning->mask[n] : NULL;
+	return n < ISP_MASKS ? &isp_tuning_data.mask[n] : NULL;
 }
 
 static int set_mask(int sensor, struct isp_mask_block *attr, const char *func, int line)

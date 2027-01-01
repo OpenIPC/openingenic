@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "isp.h"
+#include "isp_use.h"
 #include "isp_convert.h"
 
 #define NO_DEV	"get_ispdev error !\n"
@@ -33,9 +34,9 @@ int isp_tuning_ctrl(struct ispdev *dev, int dir, unsigned int cid, int sensor, u
 #endif
 	if (by_address(cid)) {
 		arg.value = (uintptr_t)value;
-		return ioctl(dev->tuning_fd, VIDIOC_ISP_TUNING, &arg);
+		return isp_tuning_ioctl(dev, VIDIOC_ISP_TUNING, &arg);
 	}
-	ret = ioctl(dev->tuning_fd, VIDIOC_ISP_TUNING, &arg);
+	ret = isp_tuning_ioctl(dev, VIDIOC_ISP_TUNING, &arg);
 	*value = arg.value;
 	return ret;
 }

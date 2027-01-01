@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "isp4.h"
+#include "isp_use.h"
 
 #ifdef CHIP_T40
 
@@ -232,12 +233,15 @@ static int raw_frame(unsigned int run, uint32_t paddr)
 	return wanted;
 }
 
-/* not by isp_tuning_ptr(): the device may be closed while this waits */
+/* not by isp_tuning_ptr(): the device may be closed while this waits, and opened again */
 static int raw_ctrl(int fd, int dir, uint32_t *paddr)
 {
 	struct isp_tuning_arg arg = { 0, dir, CID_RAW_FRAME, (uintptr_t)paddr };
+	int now = isp_use_fd(gISPdev);
+	int ret = ioctl(now == fd ? fd : -1, ISPIOC_TUNING, &arg);
 
-	return ioctl(fd, ISPIOC_TUNING, &arg);
+	isp_use_end();
+	return ret;
 }
 
 static void *impisp_raw_thread(void *arg)
