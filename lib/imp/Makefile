@@ -4,7 +4,7 @@
 #
 # SOC: t10 t20 t21 t23 t30 t31 t40 t41
 # make SOC=t31 install DESTDIR=...
-# Builds libimp.so, libalog.so and libsysutils.so in O, by default out/<soc>.  README.md has more.
+# Builds libimp, libalog and libsysutils in O, by default out/<soc>, each as .so and as .a.  README.md has more.
 
 SOC ?= t31
 O ?= out/$(SOC)
@@ -19,6 +19,8 @@ is = $(filter $1,$(SOC))
 
 CC := $(CROSS_COMPILE)gcc
 NM := $(CROSS_COMPILE)nm
+AR := $(CROSS_COMPILE)ar
+OBJCOPY := $(CROSS_COMPILE)objcopy
 STRIP := $(CROSS_COMPILE)strip
 CHIP := $(shell echo $(SOC) | tr a-z A-Z)
 
@@ -26,7 +28,8 @@ CHIP := $(shell echo $(SOC) | tr a-z A-Z)
 .DELETE_ON_ERROR:
 
 LIBS := $(O)/libimp.so $(O)/libalog.so $(O)/libsysutils.so
-all: $(LIBS)
+STATIC := $(LIBS:.so=.a)
+all: $(LIBS) $(STATIC)
 
 # ---- libimp.so: the directories, in the order of the link
 DIRS := base audio image isp framesource osd
@@ -108,6 +111,22 @@ $(O)/libalog.so $(O)/libsysutils.so: small.map
 	$(CC) -shared -Wl,-soname,$(@F) -Wl,--gc-sections -Wl,--version-script=small.map \
 		$(or $(CFLAGS),-Os) $(LDFLAGS) -o $@ $(filter %.o,$^)
 
+# The static libraries.  A program must not meet the names that the shared library hides, such as a list_add or a
+# log_level of its own; these get the name of the library in front.  They cannot be made local, as the objects use them
+# among each other.  One object for each source file, so that a program without sound gets nothing of it.
+$(O)/libimp.a: $(call obj,$(IMP_SRCS))
+$(O)/libalog.a: $(call obj,$(ALOG_SRCS))
+$(O)/libsysutils.a: $(call obj,$(SYSUTILS_SRCS))
+$(O)/lib%.a: $(O)/lib%.so
+	rm -rf $(O)/obj/static/$* $@
+	mkdir -p $(O)/obj/static/$*
+	{ $(NM) -D --defined-only $<; echo =; $(NM) -g --defined-only $(filter %.o,$^); } | \
+		awk 'NF == 1 && /^=/ { all = 1 } NF == 3 && !all { shared[$$3] } \
+		NF == 3 && all && !($$3 in shared) && !seen[$$3]++ { print $$3, "lib$*__" $$3 }' > $(O)/obj/static/$*/names
+	for i in $(patsubst $(O)/obj/%,%,$(filter %.o,$^)); do \
+		$(OBJCOPY) --redefine-syms=$(O)/obj/static/$*/names $(O)/obj/$$i $(O)/obj/static/$*/$$(echo $$i | tr / _) || exit 1; done
+	$(AR) rcs $@ $(O)/obj/static/$*/*.o
+
 $(O)/obj/alog/%.o: alog/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(SMALL_CFLAGS) -MMD -MP -c -o $@ $<
@@ -124,10 +143,16 @@ install: $(LIBS)
 	install -d $(DESTDIR)$(PREFIX)/lib
 	install -m 755 $(LIBS) $(DESTDIR)$(PREFIX)/lib
 
-strip: $(LIBS)
+# for a toolchain or an SDK, not for the camera
+install-static: $(STATIC)
+	install -d $(DESTDIR)$(PREFIX)/lib
+	install -m 644 $(STATIC) $(DESTDIR)$(PREFIX)/lib
+
+strip: $(LIBS) $(STATIC)
 	$(STRIP) $(LIBS)
+	$(STRIP) --strip-debug $(STATIC)
 
 clean:
-	rm -rf $(O)/obj $(LIBS)
+	rm -rf $(O)/obj $(LIBS) $(STATIC)
 
-.PHONY: all install strip clean
+.PHONY: all install install-static strip clean

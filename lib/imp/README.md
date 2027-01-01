@@ -3,7 +3,8 @@
 
 Source for the three libraries of Ingenic's SDK that a camera program links with: `libimp.so` (picture, sound, encoder,
 overlay), `libalog.so` (log) and `libsysutils.so` (clock, keys, ADC, cipher and the like). They have the same names and the
-same functions as the closed ones, and use the same kernel drivers. A program does not have to be built again.
+same functions as the closed ones, and use the same kernel drivers. A program does not have to be built again. For programs
+that are linked statically there are `libimp.a`, `libalog.a` and `libsysutils.a`.
 
 `audioprocess/` holds a fourth one, `libaudioProcess.so`. libimp opens it when a program switches on noise suppression, echo cancelling, gain
 control or the high-pass filter. It is built on its own, has other licences (MIT and BSD) and its own `README.md`.
@@ -39,6 +40,12 @@ T41. They expect other functions and structures.
 | T21 | yes: two streams of H.264 in a test program; H.264, JPEG and sound in a camera program, 6 restarts in one process; 5.6 hours of 1920x1080 H.264 and sound in one process, a recording decoded about every 10 minutes: 35 of 35 checks without an error, no kernel messages, memory of the process from 4908 to 5248 kB in 3.5 hours and level after that | yes |
 | T20 | yes: short runs only: two streams in a test program with bind and unbind; H.264 1920x1080 and sound in a camera program, the device ID; the rate of pictures at 1080p was too low and is corrected, see below | yes |
 | T10, T30, T40, T41 | **never** | yes |
+
+Two sensors on T23, with Ingenic's driver for them (`tx-isp-t23-double`), ran under emulation only: four streams of H.264, all
+pictures right.
+
+The static libraries: for all chips a program with every function was linked, and started under emulation. On T23 a program with
+two and one with four streams ran under emulation.
 
 Under emulation both libraries run the same program on top of stand-ins for the drivers; the calls to the drivers, the
 memory given to them and the results are compared. This does not show whether the hardware makes a right picture of it.
@@ -88,7 +95,13 @@ The overlay is drawn once, at once, and the ISP writes over whatever lies below 
     make SOC=t31 CROSS_COMPILE=mipsel-openipc-linux-musl- install DESTDIR=/path/to/rootfs
 
 The result is in `out/t31`, or in the directory given with `O=`. `CFLAGS` replaces `-O2 -g`, `LDFLAGS` is added when linking.
-`install` puts the libraries into `$(PREFIX)/lib`, by default `/usr/lib`. Nothing else than the C library is needed.
+`install` puts the shared libraries into `$(PREFIX)/lib`, by default `/usr/lib`, `install-static` the static ones. Nothing else
+than the C library is needed.
+
+Link a program statically with `-limp -lalog -lsysutils -lpthread -lm -ldl`, in this order. Names that the shared libraries hide
+begin with `libimp__`, `libalog__` and `libsysutils__` in the static ones, so that they do not meet those of the program. Sound
+effects need `dlopen()`, which a fully static program does not have with every C library: with gcc 5.4 and uClibc a
+static program with `IMP_AI_*` or `IMP_AO_*` does not link, because the `libdl.a` of that compiler is incomplete.
 
 | Compiler | T10 to T31 | T40, T41 |
 |---|---|---|
