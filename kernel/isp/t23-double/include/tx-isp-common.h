@@ -602,6 +602,13 @@ struct isp_set_gpio_attr{
     uint16_t free;
 };
 
+#ifndef fallthrough
+#define fallthrough	do {} while (0)
+#endif
+
+#ifndef VIDIOC_DEFAULT_CMD_LISTEN_BUF	/* in the vendor kernel's videodev2.h */
+#define VIDIOC_DEFAULT_CMD_LISTEN_BUF	 _IOR('V', BASE_VIDIOC_PRIVATE - 1, int)
+#endif
 #define VIDIOC_REGISTER_SENSOR			  _IOW('V', BASE_VIDIOC_PRIVATE + 1, struct tx_isp_sensor_register_info)
 #define VIDIOC_RELEASE_SENSOR			  _IOW('V', BASE_VIDIOC_PRIVATE + 2, struct tx_isp_sensor_register_info)
 #define VIDIOC_SET_FRAME_FORMAT			  _IOWR('V', BASE_VIDIOC_PRIVATE + 3, struct frame_image_format)
