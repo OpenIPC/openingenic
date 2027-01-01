@@ -40,16 +40,16 @@ struct tx_isp_subdev *isp_i2c_new_subdev_board(struct i2c_adapter *adapter, stru
 	   loaded. This delay-load mechanism doesn't work if other drivers
 	   want to use the i2c device, so explicitly loading the module
 	   is the best alternative. */
-	if (client == NULL || txx_i2c_client_driver(client) == NULL)
+	if (client == NULL || !txx_i2c_has_driver(client))
 		goto error;
 
 	/* Lock the module so we can safely get the tx_isp_subdev pointer */
-	if (!private_try_module_get(txx_i2c_client_driver(client)->owner))
+	if (!private_try_module_get(txx_i2c_driver_owner(client)))
 		goto error;
 	sd = private_i2c_get_clientdata(client);
 
 	/* Decrease the module use count to match the first try_module_get. */
-	private_module_put(txx_i2c_client_driver(client)->owner);
+	private_module_put(txx_i2c_driver_owner(client));
 
 error:
 	/* If we have a client but no subdev, then something went wrong and
@@ -759,7 +759,7 @@ exit:
 	return ret;
 }
 
-static int tx_isp_vin_remove(struct platform_device *pdev)
+static int __txx_remove tx_isp_vin_remove(struct platform_device *pdev)
 {
 	struct tx_isp_module *module = private_platform_get_drvdata(pdev);
 	struct tx_isp_subdev *sd = IS_ERR_OR_NULL(module) ? NULL : module_to_subdev(module);
@@ -772,7 +772,7 @@ static int tx_isp_vin_remove(struct platform_device *pdev)
 
 struct platform_driver tx_isp_vin_driver = {
 	.probe = tx_isp_vin_probe,
-	.remove = tx_isp_vin_remove,
+	.remove = txx_remove_p(tx_isp_vin_remove),
 	.driver = {
 		.name = TX_ISP_VIN_NAME,
 		.owner = THIS_MODULE,

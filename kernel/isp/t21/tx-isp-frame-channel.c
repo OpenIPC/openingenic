@@ -309,8 +309,7 @@ static void __fill_v4l2_buffer(struct fs_vb2_buffer *vb, fs_v4l2_buffer *b)
 		break;
 	case FS_VB2_BUF_STATE_ERROR:
 		b->flags |= V4L2_BUF_FLAG_ERROR;
-		b->flags |= V4L2_BUF_FLAG_DONE;
-		break;
+		fallthrough;
 	case FS_VB2_BUF_STATE_DONE:
 		b->flags |= V4L2_BUF_FLAG_DONE;
 		break;
@@ -1496,7 +1495,7 @@ exit:
 	return ret;
 }
 
-static int tx_isp_fs_remove(struct platform_device *pdev)
+static int __txx_remove tx_isp_fs_remove(struct platform_device *pdev)
 {
 	struct tx_isp_module *module = private_platform_get_drvdata(pdev);
 	struct tx_isp_subdev *sd = module_to_subdev(module);
@@ -1514,7 +1513,7 @@ static int tx_isp_fs_remove(struct platform_device *pdev)
 
 struct platform_driver tx_isp_fs_driver = {
 	.probe = tx_isp_fs_probe,
-	.remove = tx_isp_fs_remove,
+	.remove = txx_remove_p(tx_isp_fs_remove),
 	.driver = {
 		.name = TX_ISP_FS_NAME,
 		.owner = THIS_MODULE,

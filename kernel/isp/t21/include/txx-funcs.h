@@ -308,15 +308,25 @@ void private_dma_sync_single_for_device(struct device *dev, dma_addr_t addr, siz
 struct net *private_get_init_net(void);
 void private_getrawmonotonic(struct timespec *ts);
 
-/* the driver of an i2c device, or NULL */
-static inline struct device_driver *txx_i2c_client_driver(struct i2c_client *client)
-{
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
-	return client->driver ? &client->driver->driver : NULL;
+/* remove() of the platform drivers */
+#define __txx_remove		__exit
+#define txx_remove_p(fn)	__exit_p(fn)
+/* the driver of an i2c device */
+#define txx_i2c_has_driver(client)	((client)->driver != NULL)
+#define txx_i2c_driver_owner(client)	((client)->driver->driver.owner)
 #else
-	return client->dev.driver;
+/* modpost does not accept exit code in a driver structure */
+#define __txx_remove
+#define txx_remove_p(fn)	(fn)
+#define txx_i2c_has_driver(client)	((client)->dev.driver != NULL)
+#define txx_i2c_driver_owner(client)	((client)->dev.driver->owner)
 #endif
-}
+
+/* older kernels do not have it */
+#ifndef fallthrough
+#define fallthrough	do {} while (0)
+#endif
 
 /* isp driver interface */
 void private_get_isp_priv_mem(unsigned int *phyaddr, unsigned int *size);
