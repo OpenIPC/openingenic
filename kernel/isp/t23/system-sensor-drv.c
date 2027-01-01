@@ -704,6 +704,7 @@ int private_driver_get_interface(void)
 	/* the callee reports a mismatch of the flags; it is not fatal */
 	int ret = private_get_driver_interface(&pfaces);
 
+	(void)ret;
 	return pfaces ? 0 : -1;
 }
 EXPORT_SYMBOL(private_driver_get_interface);
