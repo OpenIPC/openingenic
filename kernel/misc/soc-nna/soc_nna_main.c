@@ -9,6 +9,11 @@
 
 #include <linux/fs.h>
 #include <linux/uaccess.h>
+#include <linux/version.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include <linux/ingenic-camera.h>
+#endif
 
 #include "soc_nna_common.h"
 
@@ -54,6 +59,89 @@ do {                                \
     );                              \
 } while(0)
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+/* let programs read the NNA's registers with rdhwr, on whichever core they run */
+static void nna_hwrena(void *unused)
+{
+    write_c0_hwrena(0xffffffff);
+    back_to_back_c0_hazard();
+}
+
+/* the mapping of a page needs no such mark any more, and a marked page cannot be given back */
+#define NNA_RESERVE_PAGES 0
+
+#define NNA_CPU_SETUP(cp0_status) do { (void)(cp0_status); on_each_cpu(nna_hwrena, NULL, 1); } while (0)
+
+/*
+ * The physical address of a program's address, 0 if there is none. The core keeps it from the last LL, also one in an
+ * interrupt, so none may come between.
+ */
+static unsigned int nna_user_to_phys(unsigned long addr)
+{
+    unsigned long flags;
+    unsigned int pa;
+    u32 val;
+
+    addr &= ~3UL;
+    if (get_user(val, (u32 __user *)addr))
+        return 0;
+    local_irq_save(flags);
+    NNADMA_VA_2_PA(addr, pa);
+    local_irq_restore(flags);
+
+    return pa;
+}
+
+#define NNA_USER_TO_PHYS(vaddr, paddr) ((paddr) = (typeof(paddr))nna_user_to_phys(vaddr))
+
+/* mappings of this driver may repeat the memory, so look at every page */
+static int nna_cache_sync(unsigned long addr, size_t len, int dir)
+{
+    while (len) {
+        size_t n = min_t(size_t, len, PAGE_SIZE - offset_in_page(addr));
+        unsigned int pa = nna_user_to_phys(addr);
+
+        if (!pa)
+            return -EFAULT;
+        ingenic_phys_cache_sync((pa & PAGE_MASK) + offset_in_page(addr), n, dir);
+        addr += n;
+        len -= n;
+    }
+
+    return 0;
+}
+
+/* what the vendor's kernel calls these modes of XBurst2 */
+#undef _CACHE_UNCACHED_ACCELERATED
+#define _CACHE_UNCACHED_ACCELERATED _CACHE_CACHABLE_WA
+#define _CACHE_CACHABLE_WB_WA       _CACHE_CACHABLE_NONCOHERENT
+#else
+#define NNA_RESERVE_PAGES 1
+#define NNA_USER_TO_PHYS NNADMA_VA_2_PA
+
+#define NNA_CPU_SETUP(cp0_status) \
+    __asm__ volatile (" li   $t8, 0xffffffff \n" \
+    " mtc0 $t8, $7, 0		\n" \
+    " mfc0 $t8, $12, 0	\n" \
+    " li $t9, 0x40000000 \n" \
+    " or	$t8, $t8, $t9 \n" \
+    " mtc0 $t8, $12, 0	\n" \
+    " mfc0 %0, $12, 0	\n" \
+    :"=r" (cp0_status):)
+
+static inline int nna_cache_sync(unsigned long addr, size_t len, int dir)
+{
+    dma_cache_sync(NULL, (void *)addr, len, dir);
+
+    return 0;
+}
+
+static inline void vm_flags_set(struct vm_area_struct *vma, unsigned long flags)
+{
+    vma->vm_flags |= flags;
+}
+#endif
+
 struct soc_nna {
     char                name[16];
     struct miscdevice   mdev;       /* miscdevice */
@@ -76,6 +164,14 @@ struct soc_nna_memory_cache {
     struct list_head    list;
     struct soc_nna_buf  buf;
 };
+
+int soc_nna_open(struct inode *inode, struct file *file);
+int soc_nna_release(struct inode *inode, struct file *file);
+long soc_nna_flushcache(struct soc_nna *pnna, long usr_arg);
+long soc_nna_setup_des(struct soc_nna *pnna, long usr_arg);
+long soc_nna_rdchn_start(struct soc_nna *pnna, long usr_arg);
+long soc_nna_wrchn_start(struct soc_nna *pnna, long usr_arg);
+int soc_nna_version(struct soc_nna *pnna, long usr_arg);
 
 int soc_nna_open(struct inode *inode, struct file *file)
 {
@@ -112,14 +208,7 @@ int soc_nna_open(struct inode *inode, struct file *file)
 #endif
     }
 
-    __asm__ volatile (" li   $t8, 0xffffffff \n"
-                      " mtc0 $t8, $7, 0		\n"
-					  " mfc0 $t8, $12, 0	\n"
-					  " li $t9, 0x40000000 \n"
-					  " or	$t8, $t8, $t9 \n"
-					  " mtc0 $t8, $12, 0	\n"
-					  " mfc0 %0, $12, 0	\n"
-                      :"=r" (cp0_status):);
+    NNA_CPU_SETUP(cp0_status);
     /*printk("-------%s(%d): cp0_status=0x%x------\n", __func__, __LINE__, cp0_status);*/
 
     /*dev_info(pnna->mdev.this_device, "%s(%d) [%d:%d]: open sucess, refcnt=%d\n", __func__, __LINE__, current->tgid, current->pid, pnna->refcnt);*/
@@ -195,14 +284,7 @@ static long soc_nna_malloc(struct soc_nna *pnna, long usr_arg)
     void *page = NULL, *endpage = NULL;
 	unsigned int cp0_status = 0;
 
-    __asm__ volatile (" li   $t8, 0xffffffff \n"
-                      " mtc0 $t8, $7, 0		\n"
-					  " mfc0 $t8, $12, 0	\n"
-					  " li $t9, 0x40000000 \n"
-					  " or	$t8, $t8, $t9 \n"
-					  " mtc0 $t8, $12, 0	\n"
-					  " mfc0 %0, $12, 0	\n"
-                      :"=r" (cp0_status):);
+    NNA_CPU_SETUP(cp0_status);
     /*printk("-------%s(%d): cp0_status=0x%x------\n", __func__, __LINE__, cp0_status);*/
 
 
@@ -228,7 +310,7 @@ static long soc_nna_malloc(struct soc_nna *pnna, long usr_arg)
     }
 
     endpage = buf.vaddr + buf.size;
-	for (page = buf.vaddr; page < endpage; page += PAGE_SIZE) {
+	for (page = buf.vaddr; NNA_RESERVE_PAGES && page < endpage; page += PAGE_SIZE) {
 		SetPageReserved(virt_to_page(page));
 	}
 
@@ -302,7 +384,8 @@ long soc_nna_flushcache(struct soc_nna *pnna, long usr_arg)
 	}
 	num_all += info.len;
 //	printk("info.addr = %x, info.len = %x, num_all = %x\n", info.addr, info.len, num_all);
-	dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir);
+	if (nna_cache_sync(info.addr, info.len, info.dir))
+		return -EFAULT;
 
     /*dev_err(pnna->mdev.this_device, "%s(%d) [%d:%d]:flush cache success\n", __func__, __LINE__, current->tgid, current->pid);*/
 
@@ -324,9 +407,9 @@ static void soc_nna_analysis_des(struct soc_nna *pnna, unsigned int st_idx, unsi
         pcmd = d_va_cmd + i;
         c64kcnt = ((pcmd->data_bytes - 1) >> 16) + 1;
         remain_bytes = pcmd->data_bytes;
-        NNADMA_VA_2_PA(pcmd->d_va_st_addr, d_pa_st_addr);
-        NNADMA_VA_2_PA(pcmd->o_va_st_addr, o_pa_st_addr);
-        NNADMA_VA_2_PA(pcmd->o_va_mlc_addr, o_pa_mlc_addr);
+        NNA_USER_TO_PHYS(pcmd->d_va_st_addr, d_pa_st_addr);
+        NNA_USER_TO_PHYS(pcmd->o_va_st_addr, o_pa_st_addr);
+        NNA_USER_TO_PHYS(pcmd->o_va_mlc_addr, o_pa_mlc_addr);
         o_pa_mlc_end_addr = o_pa_mlc_addr + pcmd->o_mlc_bytes;
 
         for (j = 0; j < c64kcnt; j++) {
@@ -430,10 +513,10 @@ long soc_nna_setup_des(struct soc_nna *pnna, long usr_arg)
 
     mutex_lock(&pnna->mlock);
 
-    NNADMA_VA_2_PA((unsigned long)cmd_set.d_va_cmd, d_pa_cmd);      //convert user space vaddr to paddr
+    NNA_USER_TO_PHYS((unsigned long)cmd_set.d_va_cmd, d_pa_cmd);      //convert user space vaddr to paddr
     d_va_cmd = phys_to_virt((unsigned long)d_pa_cmd);               //map paddr to kernel space vaddr to be used by kernel
 
-    NNADMA_VA_2_PA((unsigned long)cmd_set.d_va_chn, d_pa_chn);      //convert user space vaddr to paddr
+    NNA_USER_TO_PHYS((unsigned long)cmd_set.d_va_chn, d_pa_chn);      //convert user space vaddr to paddr
     d_va_chn = phys_to_virt((unsigned long)d_pa_chn);               //map paddr to kernel space vaddr to be used by kernel
 
     soc_nna_analysis_des(pnna, cmd_set.rd_cmd_st_idx, cmd_set.rd_cmd_cnt, d_va_cmd, &(pnna->des_info[0]));
@@ -487,7 +570,12 @@ int soc_nna_version(struct soc_nna *pnna, long usr_arg)
 	long ret = 0;
 #ifdef CONFIG_SOC_T41
 	uint32_t soc_version_buf = 0x00000041;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+	if (copy_from_user(&buf_comparison, (void __user *)usr_arg, sizeof(uint32_t)))
+		return -EFAULT;
+#else
 	memcpy(&buf_comparison, (int *)usr_arg, sizeof(uint32_t));
+#endif
 #elif defined(CONFIG_SOC_T40)
 	uint32_t soc_version_buf = 0x20220525;
 #endif
@@ -609,7 +697,7 @@ static int soc_nna_mmap(struct file *file, struct vm_area_struct *vma)
 
 
 	/* 设置 pfn的属性 */
-	vma->vm_flags |= VM_IO;
+	vm_flags_set(vma, VM_IO);
 	get_nmem_info(&nmem_addr, &nmem_size);
 
 	/* 根据地址区分地址的类型 */
@@ -818,6 +906,11 @@ static int soc_nna_probe(struct platform_device *pdev)
         dev_err(&pdev->dev, "register misc device failed\n");
         goto err_misc_register;
     }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+    /* dma_alloc_coherent() needs it */
+    pnna->mdev.this_device->coherent_dma_mask = DMA_BIT_MASK(32);
+#endif
 
     oram_clk = *(volatile unsigned int*)0xb2200060;
     *(volatile unsigned int *)0xb2200060 = oram_clk | (1 << 5);

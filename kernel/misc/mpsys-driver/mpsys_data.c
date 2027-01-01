@@ -24,7 +24,7 @@
 #define MAX_MSG_SIZE	65536
 #define NO_CHANNEL	(-1)
 
-struct node {
+struct mpsys_node {
 	struct list_head list;
 	pid_t tgid;
 	int id;
@@ -40,7 +40,7 @@ struct consumer {
 	/* wants the next message */
 	bool waiting;
 	/* pushed, but not fetched yet; also on the held list */
-	struct node *node;
+	struct mpsys_node *node;
 };
 
 /* covers everything below */
@@ -64,7 +64,7 @@ static int get_msg(struct mpsys_msg *msg, void __user *arg)
 	return 0;
 }
 
-static int put_node(const struct mpsys_msg *msg, const struct node *node)
+static int put_node(const struct mpsys_msg *msg, const struct mpsys_node *node)
 {
 	if (copy_to_user((void __user *)(unsigned long)msg->data, node->data,
 			 min(msg->size, node->size)))
@@ -100,7 +100,7 @@ static struct consumer *add_consumer(struct file *file, int id)
 	return NULL;
 }
 
-static void hand_back(struct node *node)
+static void hand_back(struct mpsys_node *node)
 {
 	list_move(&node->list, &released);
 	wake_up(&release_wait);
@@ -187,7 +187,7 @@ static long push_data(void __user *arg)
 {
 	struct mpsys_msg msg;
 	struct consumer *c;
-	struct node *node;
+	struct mpsys_node *node;
 	void *data;
 	long ret;
 	int count = 0;
@@ -238,7 +238,7 @@ static long release_data(void __user *arg)
 {
 	struct mpsys_msg msg;
 	struct consumer *c;
-	struct node *node;
+	struct mpsys_node *node;
 	long ret;
 
 	ret = get_msg(&msg, arg);
@@ -267,7 +267,7 @@ out:
 static long wait_release(void __user *arg)
 {
 	struct mpsys_msg msg;
-	struct node *node;
+	struct mpsys_node *node;
 	long ret;
 
 	ret = get_msg(&msg, arg);
@@ -283,7 +283,7 @@ static long wait_release(void __user *arg)
 			return ret;
 		mutex_lock(&data_mutex);
 	}
-	node = list_first_entry(&released, struct node, list);
+	node = list_first_entry(&released, struct mpsys_node, list);
 	ret = put_node(&msg, node);
 	if (!ret) {
 		list_del(&node->list);
@@ -317,7 +317,7 @@ static long mpsys_data_ioctl(struct file *file, unsigned int cmd,
 
 static void free_nodes(struct list_head *list)
 {
-	struct node *node, *next;
+	struct mpsys_node *node, *next;
 
 	list_for_each_entry_safe(node, next, list, list) {
 		list_del(&node->list);
@@ -327,7 +327,7 @@ static void free_nodes(struct list_head *list)
 
 static int mpsys_data_release(struct inode *inode, struct file *file)
 {
-	struct node *node, *next;
+	struct mpsys_node *node, *next;
 	struct consumer *c;
 
 	mutex_lock(&data_mutex);

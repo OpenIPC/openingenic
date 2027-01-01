@@ -1531,7 +1531,6 @@ static int ispcore_slake_module(struct tx_isp_subdev *sd)
 	return 0;
 }
 
-#ifdef CONFIG_PM
 static int ispcore_suspend_module(struct tx_isp_subdev *sd)
 {
 	struct tx_isp_core_device *core = IS_ERR_OR_NULL(sd) ? NULL : sd_to_core(sd);
@@ -1570,15 +1569,12 @@ static int ispcore_resume_module(struct tx_isp_subdev *sd)
 	system_reg_write(MSCA_CH_EN, msca_pm_work_en);
 	return 0;
 }
-#endif
 
 struct tx_isp_subdev_internal_ops ispcore_internal_ops = {
 	.activate_module = ispcore_activate_module,
 	.slake_module = ispcore_slake_module,
-#ifdef CONFIG_PM
 	.suspend_module = ispcore_suspend_module,
 	.resume_module = ispcore_resume_module,
-#endif
 };
 
 static struct tx_isp_subdev_core_ops ispcore_subdev_core_ops = {
@@ -1964,9 +1960,9 @@ static int tx_isp_core_probe(struct platform_device *pdev)
 	int i;
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0)
-	BUILD_BUG_ON(sizeof(*core) != 0x368);
+	BUILD_BUG_ON_LAYOUT(sizeof(*core) != 0x368);
 #else
-	BUILD_BUG_ON(sizeof(*core) != 0x36c);
+	BUILD_BUG_ON_LAYOUT(sizeof(*core) != 0x36c);
 #endif
 	core = private_kmalloc(sizeof(*core), GFP_KERNEL);
 	if (!core) {
