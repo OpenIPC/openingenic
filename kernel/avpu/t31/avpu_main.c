@@ -495,7 +495,7 @@ int avpu_codec_probe(struct platform_device *pdev)
 	}
 
 #ifdef CONFIG_SOC_T41
-#ifdef CONFIG_KERNEL_4_4_94
+#ifndef CONFIG_KERNEL_3_10
 	codec->ahb1_gate = clk_get(&pdev->dev, "div_ispa");
 	if (IS_ERR(codec->ahb1_gate)) {
 		avpu_err("ahb1_gate get failed\n");
@@ -540,7 +540,7 @@ int avpu_codec_probe(struct platform_device *pdev)
 	clk_prepare_enable(codec->ahb1_gate);
 	clk_prepare_enable(codec->clk_gate);
 	clk_prepare_enable(codec->clk);
-#elif defined(CONFIG_KERNEL_3_10)
+#else
 	codec->ahb1_gate = clk_get(&pdev->dev, "cgu_ispa");
 	if (IS_ERR(codec->ahb1_gate)) {
 		avpu_err("ahb1_gate get failed\n");
@@ -699,12 +699,12 @@ int avpu_codec_remove(struct platform_device *pdev)
 	dev_t dev = MKDEV(avpu_codec_major, codec->minor);
 
 #ifdef CONFIG_SOC_T41
-#ifdef CONFIG_KERNEL_4_4_94
+#ifndef CONFIG_KERNEL_3_10
 	clk_disable_unprepare(codec->clk);
 	clk_disable_unprepare(codec->clk_gate);
 	clk_disable_unprepare(codec->clk_gate_ivdc);
 	clk_disable_unprepare(codec->ahb1_gate);
-#elif defined(CONFIG_KERNEL_3_10)
+#else
 	clk_disable(codec->clk);
 	clk_disable(codec->clk_gate);
 	clk_disable(codec->clk_gate_ivdc);
