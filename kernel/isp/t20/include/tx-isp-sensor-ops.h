@@ -54,6 +54,7 @@ static inline void tx_isp_sensor_init(struct v4l2_subdev *sd, struct i2c_client 
 	sensor->ops.core = &sensor->core_ops;
 	sensor->ops.video = &sensor->video_ops;
 	v4l2_i2c_subdev_init(sd, client, &sensor->ops);
+	sd->entity.function = MEDIA_ENT_F_CAM_SENSOR;
 }
 
 /* the sensors pass the number they have read and check it themselves; chip is always NULL */

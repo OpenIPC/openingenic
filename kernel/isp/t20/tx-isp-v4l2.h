@@ -56,7 +56,7 @@ static inline void tx_isp_vb_stamp(tx_isp_vb_t *vb, unsigned int *frames)
 
 static inline int tx_isp_entity_init(struct media_entity *me, u16 num, struct media_pad *pads)
 {
-	me->function = MEDIA_ENT_F_V4L2_SUBDEV_UNKNOWN;
+	me->function = MEDIA_ENT_F_PROC_VIDEO_ISP;
 	return media_entity_pads_init(me, num, pads);
 }
 
