@@ -2,8 +2,15 @@ ifeq ($(SOC),)
   @echo SOC must be set
 endif
 
+# T23 has a second ISP driver, for two sensors: SOC=t23 DOUBLE=1.  Its modules have the same names as the others; a sensor
+# module works only with the ISP driver whose headers it was built with.
+ISP_DIR := $(SOC)
+ifeq ($(SOC)$(DOUBLE),t231)
+ISP_DIR := t23-double
+endif
+
 ccflags-y := -DRELEASE -DUSER_BIT_32 -DKERNEL_BIT_32 -Wno-date-time -D_GNU_SOURCE
-ccflags-y += -I$(src)/isp/$(SOC)/include
+ccflags-y += -I$(src)/isp/$(ISP_DIR)/include
 ccflags-y += -I$(src)/audio/$(SOC)/oss3/include
 
 ifeq ($(SOC),a1)
@@ -42,7 +49,7 @@ include $(src)/avpu/$(SOC)/Kbuild
 endif
 
 ifeq ($(CONFIG_SOC_T10)$(CONFIG_SOC_T20)$(CONFIG_SOC_T21)$(CONFIG_SOC_T23)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
-include $(src)/isp/$(SOC)/Kbuild
+include $(src)/isp/$(ISP_DIR)/Kbuild
 endif
 
 ifeq ($(CONFIG_SOC_T23)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
@@ -61,9 +68,9 @@ endif
 #### SENSORS ####
 ifeq ($(CONFIG_SOC_T10)$(CONFIG_SOC_T20)$(CONFIG_SOC_T21)$(CONFIG_SOC_T23)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
 ifeq ($(SNS),)
-include $(src)/sensors/$(SOC)/Kbuild
+include $(src)/sensors/$(ISP_DIR)/Kbuild
 else
-include $(src)/sensors/$(SOC)/$(SNS)/Kbuild
+include $(src)/sensors/$(ISP_DIR)/$(SNS)/Kbuild
 endif
 endif
 endif
