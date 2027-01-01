@@ -322,7 +322,7 @@ static struct tx_isp_sensor_win_setting ps5268_win_sizes[] = {
 };
 struct tx_isp_sensor_win_setting *wsize = &ps5268_win_sizes[0];
 
-static enum v4l2_mbus_pixelcode ps5268_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused ps5268_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR12_1X12,
 };
 
@@ -504,7 +504,7 @@ static int ps5268_set_integration_time(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int ps5268_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused ps5268_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 	unsigned int gain = value;

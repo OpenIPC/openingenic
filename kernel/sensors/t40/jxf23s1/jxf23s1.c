@@ -1986,7 +1986,7 @@ static struct i2c_driver jxf23s1_driver = {
 
 static __init int init_jxf23s1(void)
 {
-	int ret = 0;
+	int __maybe_unused ret = 0;
 	/* ret = private_driver_get_interface(); */
 	/* if(ret){ */
 	/* 	ISP_ERROR("Failed to init jxf23 dirver.\n"); */

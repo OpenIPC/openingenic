@@ -305,7 +305,7 @@ static struct regval_list jxf23_init_regs_1920_1080_25fps_dvp[] = {
 	{0x19,0x20},
 	{0x12,0x00},
 	{0x48,0x85},
-	{JXF23_REG_DELAY, 500},
+	{JXF23_REG_DELAY, 500 & 0xff},
 	{0x48,0x05},
 	{0x1F,0x01},
 	{0x99,0x0F},
@@ -396,7 +396,7 @@ static struct regval_list jxf23_init_regs_1920_1080_25fps_dvp[] = {
 
 	{0x12,0x00},
 	{0x48,0x85},
-	{JXF23_REG_DELAY, 500},
+	{JXF23_REG_DELAY, 500 & 0xff},
 	{0x48,0x05},
 	{0x1F, 0x01},
 	{JXF23_REG_END, 0x00},	/* END MARKER */
@@ -492,7 +492,7 @@ static struct regval_list jxf23_init_regs_1920_1080_15fps_dvp[] = {
 	{0x19,0x20},
 	{0x12,0x00},
 	{0x48,0x85},
-	{JXF23_REG_DELAY, 500},
+	{JXF23_REG_DELAY, 500 & 0xff},
 	{0x48,0x05},
 	{0x99,0x0F},
 	{0x9B,0x0F},
@@ -513,7 +513,7 @@ static struct tx_isp_sensor_win_setting jxf23_win_sizes[] = {
 	}
 };
 
-static enum v4l2_mbus_pixelcode jxf23_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused jxf23_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 };
 
@@ -585,7 +585,7 @@ int jxf23_write(struct v4l2_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxf23_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxf23_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

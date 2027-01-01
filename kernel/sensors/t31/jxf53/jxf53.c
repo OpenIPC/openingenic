@@ -691,7 +691,7 @@ int jxf53_write(struct tx_isp_subdev *sd, unsigned char reg, unsigned char value
 	return ret;
 }
 
-static int jxf53_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxf53_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -757,7 +757,7 @@ static int jxf53_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 	return 0;
 }
 
-static int jxf53_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused jxf53_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
@@ -769,7 +769,7 @@ static int jxf53_set_integration_time(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int jxf53_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused jxf53_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 

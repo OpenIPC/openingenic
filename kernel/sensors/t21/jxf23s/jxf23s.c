@@ -436,14 +436,14 @@ static struct tx_isp_sensor_win_setting jxf23s_win_sizes[] = {
 		.width		= 1920,
 		.height		= 1080,
 		.fps		= 25 << 16 | 1,
-		.mbus_code	= V4L2_MBUS_FMT_SBGGI10_1X10,
+		.mbus_code	= (enum v4l2_mbus_pixelcode)V4L2_MBUS_FMT_SBGGI10_1X10,
 		.colorspace	= V4L2_COLORSPACE_SRGB,
 		.regs 		= jxf23s_init_regs_1920_1080_25fps_dvp,
 	}
 };
 
-static enum v4l2_mbus_pixelcode jxf23s_mbus_code[] = {
-	V4L2_MBUS_FMT_SBGGI10_1X10,
+static enum v4l2_mbus_pixelcode __maybe_unused jxf23s_mbus_code[] = {
+	(enum v4l2_mbus_pixelcode)V4L2_MBUS_FMT_SBGGI10_1X10,
 };
 
 /*
@@ -514,7 +514,7 @@ int jxf23s_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxf23s_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxf23s_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

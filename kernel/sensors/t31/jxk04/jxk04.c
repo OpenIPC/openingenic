@@ -609,7 +609,7 @@ static struct tx_isp_sensor_win_setting jxk04_win_sizes[] = {
 	},
 };
 
-static enum v4l2_mbus_pixelcode jxk04_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused jxk04_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 };
 
@@ -674,7 +674,7 @@ int jxk04_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxk04_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxk04_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -737,7 +737,7 @@ static int jxk04_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 	return 0;
 }
 
-static int jxk04_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused jxk04_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 	unsigned int expo = value;
@@ -751,7 +751,7 @@ static int jxk04_set_integration_time(struct tx_isp_subdev *sd, int value)
 
 }
 
-static int jxk04_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused jxk04_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
