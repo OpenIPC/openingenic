@@ -5,6 +5,7 @@
 #include <media/videobuf2-memops.h>
 #include <linux/dma-mapping.h>
 #include <mach/tx_isp.h>
+#include "tx-isp-v4l2.h"
 
 /*#define TX_ISP_FRAME_CHANNEL_BUFFER_MAX         (26 * 1024 * 1024)*/
 
@@ -45,7 +46,7 @@ struct vb2_dc_buf {
 
 	/* MMAP related */
 	struct vb2_vmarea_handler	handler;
-	atomic_t			refcount;
+	tx_isp_ref_t			refcount;
 
 	/* USERPTR related */
 	struct vm_area_struct		*vma;

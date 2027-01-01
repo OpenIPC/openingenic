@@ -165,7 +165,7 @@ struct tx_isp_frame_sources {
  * isp_vb2_is_streaming() - return streaming status of the queue
  * @q:		videobuf queue
  */
-static inline bool isp_vb2_is_streaming(struct vb2_queue *q)
+static inline bool isp_vb2_is_streaming(struct fs_vb2_queue *q)
 {
 	return q->streaming;
 }
@@ -176,7 +176,7 @@ static inline bool isp_vb2_is_streaming(struct vb2_queue *q)
  *
  * This function checks if queue has any buffers allocated.
  */
-static inline bool isp_vb2_is_busy(struct vb2_queue *q)
+static inline bool isp_vb2_is_busy(struct fs_vb2_queue *q)
 {
 	return (q->num_buffers > 0);
 }

@@ -1,5 +1,6 @@
 #include <tx-isp-common.h>
 #include "tx-isp-interrupt.h"
+#include "../../compat/isp-clk.h"
 
 static unsigned int refcnt = 0;
 static void tx_isp_enable_irq(struct tx_isp_irq_device *irq_dev, int enable)
@@ -90,6 +91,7 @@ int tx_isp_request_irq(struct platform_device *pdev, tx_isp_device_t *ispdev)
 	struct v4l2_device *v4l2_dev;
 	struct resource *res;
 	struct tx_isp_irq_device *irqdev;
+	struct clk *clk;
 	int irq;
 	int ret = ISP_SUCCESS;
 
@@ -148,8 +150,10 @@ int tx_isp_request_irq(struct platform_device *pdev, tx_isp_device_t *ispdev)
 	irqdev->unmask_irq = tx_isp_unmask_irq;
 	irqdev->state = 1;
 	ispdev->irq_dev = irqdev;
+	clk = isp_clk_hold("isp");
 	tx_isp_disable_irq(irqdev, TX_ISP_TOP_IRQ_ALL);
 	tx_isp_unmask_irq(irqdev, TX_ISP_TOP_IRQ_ISP);
+	isp_clk_release(clk);
 //	printk("^^ %s[%d] irq = %d ^^\n", __func__,__LINE__,irq);
 
 	return ISP_SUCCESS;

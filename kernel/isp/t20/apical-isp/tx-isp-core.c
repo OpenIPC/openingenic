@@ -1674,8 +1674,10 @@ static const struct v4l2_subdev_core_ops isp_core_subdev_core_ops ={
 	.init = isp_core_ops_init,
 	.reset = isp_core_ops_reset,
 	.s_power = isp_core_ops_s_power,
+#if !TX_ISP_NEW_V4L2
 	.g_ctrl = isp_core_ops_g_ctrl,
 	.s_ctrl = isp_core_ops_s_ctrl,
+#endif
 	.ioctl = isp_core_ops_ioctl,
 	.interrupt_service_routine = isp_core_interrupt_service_routine,
 };
@@ -2409,7 +2411,7 @@ static int isp_de_hilight_show(struct seq_file *m, void *v)
 
 	ctrl.id = IMAGE_TUNING_CID_HILIGHT_DEPRESS_STRENGTH;
 	ctrl.value = 0;
-	v4l2_subdev_call(&core->sd, core, g_ctrl, &ctrl);
+	tx_isp_core_ctrl(&core->sd, g_ctrl, &ctrl);
 	len += seq_printf(m ,"de_hilight_strength:%d\n", ctrl.value);
 
 	len += seq_printf(m ,"hist0:%d\n", apical_isp_metering_hist_0_read());
@@ -2437,7 +2439,7 @@ static ssize_t isp_de_hilight_strength_set(struct file *file, const char __user 
 	v = simple_strtoull(buf, NULL, 0);
 	ctrl.id = IMAGE_TUNING_CID_HILIGHT_DEPRESS_STRENGTH;
 	ctrl.value = v;
-	v4l2_subdev_call(&core->sd, core, s_ctrl, &ctrl);
+	tx_isp_core_ctrl(&core->sd, s_ctrl, &ctrl);
 	kfree(buf);
 	return count;
 }
@@ -2690,7 +2692,7 @@ int register_tx_isp_core_device(struct platform_device *pdev, struct v4l2_device
 
 	me->ops = &core_media_ops;
 	//	me->parent = v4l2_dev->mdev;
-	ret = media_entity_init(me, TX_ISP_PADS_NUM, pads, 0);
+	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads);
 	if (ret < 0){
 		v4l2_err(v4l2_dev, "Failed to init media entity!\n");
 		ret = -ISP_ERROR;

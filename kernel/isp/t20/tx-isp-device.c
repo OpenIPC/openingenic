@@ -17,6 +17,7 @@
 #include "tx-isp-csi.h"
 #include "tx-isp-video-in.h"
 #include "apical-isp/tx-isp-core.h"
+#include "tx-isp-platform.h"
 static int tx_isp_media_pipeline_set_clk(struct tx_isp_media_pipeline *p, int state)
 {
 	struct isp_private_ioctl ioctl;
@@ -151,7 +152,7 @@ static int tx_isp_media_pipeline_set_stream(struct tx_isp_media_pipeline *p, int
 
 	while(index < TX_ISP_MAX_GRP_IDX && p->subdevs[index]){
 		sd = p->subdevs[index];
-		ret = v4l2_subdev_call(sd, video, s_stream, state);
+		ret = tx_isp_s_stream(sd, state);
 		if(ret < 0 && ret != -ENOIOCTLCMD)
 			break;
 		index++;
@@ -159,7 +160,7 @@ static int tx_isp_media_pipeline_set_stream(struct tx_isp_media_pipeline *p, int
 	if(ret < 0){
 		while(index >= 0){
 			sd = p->subdevs[index];
-			v4l2_subdev_call(sd, video, s_stream, !state);
+			tx_isp_s_stream(sd, !state);
 			index--;
 		}
 	}
@@ -304,12 +305,14 @@ static int tx_isp_subdev_match(struct device *dev, void *data)
 	return ret;
 }
 
+#if !TX_ISP_NEW_V4L2
 static int tx_isp_md_link_notify(struct media_pad *source, struct media_pad *sink, u32 flags)
 {
 	printk("%s[%d] source is %s, sink is %s",__func__,__LINE__,
 					source->entity->name, sink->entity->name);
 	return ISP_SUCCESS;
 }
+#endif
 
 static void tx_isp_release_subdevs(tx_isp_device_t* ispdev)
 {
@@ -367,8 +370,11 @@ static int tx_isp_probe(struct platform_device *pdev)
 
 	strlcpy(ispdev->media_dev.model, "INGENIC tx_isp",
 		sizeof(ispdev->media_dev.model));
+#if !TX_ISP_NEW_V4L2
 	ispdev->media_dev.link_notify = tx_isp_md_link_notify;
+#endif
 	ispdev->media_dev.dev = ispdev->dev;
+	tx_isp_media_init(&ispdev->media_dev);
 
 	v4l2_dev = &ispdev->v4l2_dev;
 	v4l2_dev->mdev = &ispdev->media_dev;
@@ -393,14 +399,14 @@ static int tx_isp_probe(struct platform_device *pdev)
 		goto err_req_irq;
 	}
 
-	mutex_lock(&ispdev->media_dev.graph_mutex);
+	tx_isp_graph_lock(&ispdev->media_dev);
 	ret = bus_for_each_dev(&platform_bus_type, NULL, ispdev, tx_isp_subdev_match);
 	if (ret) {
-		mutex_unlock(&ispdev->media_dev.graph_mutex);
+		tx_isp_graph_unlock(&ispdev->media_dev);
 		v4l2_err(v4l2_dev, "Failed to register isp's subdev\n");
 		goto err_match;
 	}
-	mutex_unlock(&ispdev->media_dev.graph_mutex);
+	tx_isp_graph_unlock(&ispdev->media_dev);
 
 	ret = register_tx_isp_video_in_device(ispdev->dev->platform_data, &ispdev->v4l2_dev);
 	if (ret) {
@@ -439,6 +445,7 @@ err_req_irq:
 err_media_dev:
 	v4l2_device_unregister(&ispdev->v4l2_dev);
 err_v4l2_dev:
+	tx_isp_media_cleanup(&ispdev->media_dev);
 	kfree(ispdev);
 exit:
 	return ret;
@@ -456,6 +463,7 @@ static int __exit tx_isp_remove(struct platform_device *pdev)
 
 	media_device_unregister(&ispdev->media_dev);
 	v4l2_device_unregister(&ispdev->v4l2_dev);
+	tx_isp_media_cleanup(&ispdev->media_dev);
 	kfree(ispdev);
 
 	return 0;
@@ -500,12 +508,20 @@ static struct platform_driver tx_isp_driver = {
 
 static int __init tx_isp_init(void)
 {
-	return platform_driver_register(&tx_isp_driver);
+	int ret = tx_isp_platform_init();
+
+	if(ret)
+		return ret;
+	ret = platform_driver_register(&tx_isp_driver);
+	if(ret)
+		tx_isp_platform_exit();
+	return ret;
 }
 
 static void __exit tx_isp_exit(void)
 {
 	platform_driver_unregister(&tx_isp_driver);
+	tx_isp_platform_exit();
 }
 
 module_init(tx_isp_init);

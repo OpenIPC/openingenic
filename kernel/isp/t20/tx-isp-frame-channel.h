@@ -7,6 +7,7 @@
 #include <media/videobuf2-core.h>
 
 #include <tx-isp-common.h>
+#include "tx-isp-v4l2.h"
 
 struct frame_channel_format {
 	unsigned char name[32];
@@ -48,7 +49,7 @@ struct frame_channel_buffer {
 };
 
 struct frame_channel_video_buffer{
-	struct vb2_buffer vb;
+	tx_isp_vb_t vb;
 	struct frame_channel_buffer buf;
 	struct list_head entry;
 };
@@ -67,6 +68,9 @@ struct tx_isp_frame_channel_video_device {
 	/* the parameters will be inited when it is registered */
 	struct video_device *video;
 	struct vb2_queue vbq;
+#if TX_ISP_NEW_V4L2
+	struct mutex qlock;	/* videobuf2 wants one, and gives it up while it waits for a frame */
+#endif
 	struct list_head active_list;
 	spinlock_t slock;
 	struct mutex mlock;

@@ -33,6 +33,7 @@
 #define UNIT_DISABLED 0
 #define UNIT_ENABLED 1
 
+#undef array_size
 #define array_size(a) \
 	(sizeof(a)/sizeof(a[0]))
 
@@ -46,6 +47,7 @@ typedef struct _modulation_entry_32_t {
 } modulation_entry_32_t;
 
 
+#undef MIN
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
 
 typedef struct LookupTable {
