@@ -4,6 +4,10 @@ OUT := $(MODULE_NAME)
 DIR=$(MODULE_NAME)/$(SOC)
 
 AVPU_NO_DMABUF ?= 0
+# newer kernels: only with the kernel's own dma-buf; libimp does not use it
+ifeq ($(filter 3 4,$(VERSION))$(CONFIG_DMA_SHARED_BUFFER),)
+AVPU_NO_DMABUF := 1
+endif
 
 SRCS := \
   $(DIR)/avpu_main.c \
