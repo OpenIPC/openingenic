@@ -271,6 +271,86 @@ static int isp_enable_dma_transfer(struct tx_isp_frame_channel *chan, int onoff)
 	return 0;
 }
 
+/*
+ * The channels that are on and have had no buffer yet.  The start-up table of the
+ * core leaves the addresses of some other board in the banks of the DMA writers,
+ * 0 for CbCr: a writer that starts before a bank has a buffer puts a picture
+ * there, over the kernel.
+ */
+static bool writer_waits[ISP_MAX_OUTPUT_VIDEOS];
+
+static void isp_start_writer(struct tx_isp_frame_channel *chan, unsigned int base, unsigned int format)
+{
+	unsigned int primary;
+
+	switch(format){
+		case V4L2_PIX_FMT_NV12:
+		case V4L2_PIX_FMT_NV21:
+			/* dma channel uv write */
+			//			APICAL_WRITE_32(base + 0xa4, 0x03);// axi_port_enable set 1, frame_write_cancel set 1.
+			primary = APICAL_READ_32(base + 0x80);
+			primary |= (1 << 9);
+			APICAL_WRITE_32(base + 0x80, primary);
+			APICAL_WRITE_32(base + 0x9c, chan->usingbanks > 0 ? chan->usingbanks -1 : 0);//MAX BANK
+		case V4L2_PIX_FMT_YUYV:
+		case V4L2_PIX_FMT_UYVY:
+		case V4L2_PIX_FMT_YUV444:
+		case V4L2_PIX_FMT_RGB565:
+		case V4L2_PIX_FMT_BGR24:
+		case V4L2_PIX_FMT_BGR32:
+		case V4L2_PIX_FMT_RGB310:
+		case V4L2_PIX_FMT_SBGGR12:
+		case V4L2_PIX_FMT_SGBRG12:
+		case V4L2_PIX_FMT_SGRBG12:
+		case V4L2_PIX_FMT_SRGGB12:
+			/* dma channel y write */
+			//			APICAL_WRITE_32(base + 0x24, 0x03);// axi_port_enable set 1, frame_write_cancel set 1.
+			primary = APICAL_READ_32(base);
+			primary |= (1 << 9);
+			APICAL_WRITE_32(base, primary);
+			APICAL_WRITE_32(base + 0x1c, chan->usingbanks > 0 ? chan->usingbanks -1 : 0);//MAX BANK
+			break;
+		default:
+			break;
+	}
+}
+
+/* gives the banks the buffers queued so far, a bank without one the address of the first; false when there is none */
+static bool isp_fill_first_banks(struct tx_isp_core_device *core, struct tx_isp_frame_channel *chan)
+{
+	struct frame_channel_buffer *buf, *first = NULL;
+	unsigned char bank_id;
+	unsigned long flags;
+
+	spin_lock_irqsave(&chan->slock, flags);
+	for(bank_id = 0; bank_id < chan->usingbanks; bank_id++){
+		buf = pop_buffer_fifo(&chan->fifo);
+		if(buf){
+			chan->vflip_flag[bank_id] = core->vflip_state;
+			chan->bank_flag[bank_id] = 1;
+			chan->banks_addr[bank_id] = buf->addr;
+			if(!first)
+				first = buf;
+		}else if(first)
+			buf = first;
+		else
+			break;
+		if(core->vflip_state)
+			isp_set_buffer_address_vflip_enable(chan, buf, bank_id);
+		else
+			isp_set_buffer_address_vflip_disable(chan, buf, bank_id);
+	}
+	if(first){
+		if(core->vflip_state)
+			isp_set_buffer_lineoffset_vflip_enable(chan);
+		else
+			isp_set_buffer_lineoffset_vflip_disable(chan);
+		chan->vflip_state = core->vflip_state;
+	}
+	spin_unlock_irqrestore(&chan->slock, flags);
+	return first != NULL;
+}
+
 static int isp_configure_base_addr(struct tx_isp_core_device *core)
 {
 	struct tx_isp_frame_channel *chan;
@@ -283,6 +363,10 @@ static int isp_configure_base_addr(struct tx_isp_core_device *core)
 	for(index = 0; index < ISP_MAX_OUTPUT_VIDEOS; index++){
 		chan = &(core->chans[index]);
 		if(chan->state == TX_ISP_STATE_RUN){
+			if(writer_waits[index] && isp_fill_first_banks(core, chan)){
+				writer_waits[index] = false;
+				isp_start_writer(chan, 0xb00 + 0x100 * index, chan->video.attr.output.fmt.pix.pixelformat);
+			}
 			hw_dma = APICAL_READ_32(0xb24 + 0x100*index);
 			current_bank = (hw_dma >> 8) & 0x7;
 			/* The begin pointer is next bank. */
@@ -1444,7 +1528,6 @@ static int isp_core_frame_channel_streamon(struct tx_isp_core_device *core, int 
 	struct frame_channel_attribute *attr = &vdev->attr;
 	struct v4l2_format *output = &(attr->output);
 	unsigned int base = 0x00b00 + 0x100 * vdev->index; // the base of address of dma channel write
-	unsigned int primary;
 	unsigned long flags;
 
 	memset(chan->bank_flag, 0 ,sizeof(chan->bank_flag));
@@ -1458,36 +1541,10 @@ static int isp_core_frame_channel_streamon(struct tx_isp_core_device *core, int 
 
 	chan->usingbanks = vdev->reqbufs > ISP_DMA_WRITE_MAXBASE_NUM ? ISP_DMA_WRITE_MAXBASE_NUM : vdev->reqbufs;
 
-	switch(output->fmt.pix.pixelformat){
-		case V4L2_PIX_FMT_NV12:
-		case V4L2_PIX_FMT_NV21:
-			/* dma channel uv write */
-			//			APICAL_WRITE_32(base + 0xa4, 0x03);// axi_port_enable set 1, frame_write_cancel set 1.
-			primary = APICAL_READ_32(base + 0x80);
-			primary |= (1 << 9);
-			APICAL_WRITE_32(base + 0x80, primary);
-			APICAL_WRITE_32(base + 0x9c, chan->usingbanks > 0 ? chan->usingbanks -1 : 0);//MAX BANK
-		case V4L2_PIX_FMT_YUYV:
-		case V4L2_PIX_FMT_UYVY:
-		case V4L2_PIX_FMT_YUV444:
-		case V4L2_PIX_FMT_RGB565:
-		case V4L2_PIX_FMT_BGR24:
-		case V4L2_PIX_FMT_BGR32:
-		case V4L2_PIX_FMT_RGB310:
-		case V4L2_PIX_FMT_SBGGR12:
-		case V4L2_PIX_FMT_SGBRG12:
-		case V4L2_PIX_FMT_SGRBG12:
-		case V4L2_PIX_FMT_SRGGB12:
-			/* dma channel y write */
-			//			APICAL_WRITE_32(base + 0x24, 0x03);// axi_port_enable set 1, frame_write_cancel set 1.
-			primary = APICAL_READ_32(base);
-			primary |= (1 << 9);
-			APICAL_WRITE_32(base, primary);
-			APICAL_WRITE_32(base + 0x1c, chan->usingbanks > 0 ? chan->usingbanks -1 : 0);//MAX BANK
-			break;
-		default:
-			break;
-	}
+	if(!isp_fill_first_banks(core, chan))
+		writer_waits[chan->video.index] = true;
+	else
+		isp_start_writer(chan, base, output->fmt.pix.pixelformat);
 
 	/* streamon */
 	spin_lock_irqsave(&chan->slock, flags);
@@ -1540,6 +1597,7 @@ static int isp_core_frame_channel_streamoff(struct tx_isp_core_device *core, int
 	}
 	spin_unlock_irqrestore(&chan->slock, flags);
 
+	writer_waits[vdev->index] = false;	/* the interrupt must not start it again */
 	switch(output->fmt.pix.pixelformat){
 		case V4L2_PIX_FMT_NV12:
 		case V4L2_PIX_FMT_NV21:
