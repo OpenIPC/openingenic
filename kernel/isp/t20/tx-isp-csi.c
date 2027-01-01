@@ -5,6 +5,7 @@
 
 #include "tx-isp-csi.h"
 #include "tx-isp-debug.h"
+#include "../../compat/isp-clk.h"
 
 //#ifdef CONFIG_PRODUCT_FPGA
 #if TX_ISP_EXIST_CSI_DEVICE
@@ -566,7 +567,11 @@ void release_tx_isp_csi_device(struct v4l2_subdev *sd)
 {
 	struct tx_isp_csi_driver *csd = v4l2_get_subdevdata(sd);
 	struct resource *res = csd->res;
+	struct clk *clk;
+
+	clk = isp_clk_hold("csi");
 	csi_phy_release(csd);
+	isp_clk_release(clk);
 	isp_csi_release_clk(csd);
 	media_entity_cleanup(&sd->entity);
 
