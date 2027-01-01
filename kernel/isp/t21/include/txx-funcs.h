@@ -1,5 +1,6 @@
 #ifndef __TXX_DRV_FUNCS_H__
 #define __TXX_DRV_FUNCS_H__
+#include <linux/version.h>
 #include <linux/mm.h>
 #include <linux/fs.h>
 #include <linux/clk.h>
@@ -306,6 +307,16 @@ void private_dma_sync_single_for_device(struct device *dev, dma_addr_t addr, siz
 					      enum dma_data_direction dir);
 struct net *private_get_init_net(void);
 void private_getrawmonotonic(struct timespec *ts);
+
+/* the driver of an i2c device, or NULL */
+static inline struct device_driver *txx_i2c_client_driver(struct i2c_client *client)
+{
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+	return client->driver ? &client->driver->driver : NULL;
+#else
+	return client->dev.driver;
+#endif
+}
 
 /* isp driver interface */
 void private_get_isp_priv_mem(unsigned int *phyaddr, unsigned int *size);

@@ -111,7 +111,7 @@ static void *tisp_file_read(struct file *filp, loff_t *size)
 	mm_segment_t fs;
 	void *buf;
 
-	*size = i_size_read(filp->f_dentry->d_inode);
+	*size = i_size_read(file_inode(filp));
 	buf = *size > INT_MAX ? NULL : private_kmalloc(*size, GFP_KERNEL);
 	if (!buf) {
 		ISP_ERROR("%s[%d]: Failed to alloc %lld KB buffer!\n", "tiziano_load_parameters",

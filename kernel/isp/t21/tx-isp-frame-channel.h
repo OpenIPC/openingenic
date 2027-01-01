@@ -11,10 +11,22 @@
 #include <linux/videodev2.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-ioctl.h>
-#include <media/videobuf2-core.h>
 #include <linux/proc_fs.h>
 
 #include "include/tx-isp-common.h"
+
+/* libimp's struct v4l2_buffer has 32-bit times; newer kernels' own has longer ones, and other ioctl numbers */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+typedef struct v4l2_buffer fs_v4l2_buffer;
+#define FS_VIDIOC_QUERYBUF	VIDIOC_QUERYBUF
+#define FS_VIDIOC_QBUF		VIDIOC_QBUF
+#define FS_VIDIOC_DQBUF		VIDIOC_DQBUF
+#else
+typedef struct v4l2_buffer_time32 fs_v4l2_buffer;
+#define FS_VIDIOC_QUERYBUF	VIDIOC_QUERYBUF_TIME32
+#define FS_VIDIOC_QBUF		VIDIOC_QBUF_TIME32
+#define FS_VIDIOC_DQBUF		VIDIOC_DQBUF_TIME32
+#endif
 
 #define ISP_VIDEO_MAX_FRAME 64
 /**
@@ -55,7 +67,7 @@ struct fs_vb2_queue;
  *			be dequeued to userspace
  */
 struct fs_vb2_buffer {
-	struct v4l2_buffer	v4l2_buf;
+	fs_v4l2_buffer		v4l2_buf;
 	struct fs_vb2_queue	*vb2_queue;
 
 	/* Private: internal use only */
@@ -178,26 +190,6 @@ struct tx_isp_frame_sources {
 #define vb_to_video_buffer(n)	(container_of((n), struct frame_channel_video_buffer, vb))
 #define miscdev_to_frame_chan(n)	(container_of((n), struct tx_isp_frame_channel, misc))
 #define sd_to_frame_sources(n) (container_of((n), struct tx_isp_frame_sources, sd))
-/**
- * isp_vb2_is_streaming() - return streaming status of the queue
- * @q:		videobuf queue
- */
-static inline bool isp_vb2_is_streaming(struct vb2_queue *q)
-{
-	return q->streaming;
-}
-
-/**
- * isp_vb2_is_busy() - return busy status of the queue
- * @q:		videobuf queue
- *
- * This function checks if queue has any buffers allocated.
- */
-static inline bool isp_vb2_is_busy(struct vb2_queue *q)
-{
-	return (q->num_buffers > 0);
-}
-
 
 extern struct tx_isp_frame_channel *main_channel;
 extern struct tx_isp_frame_channel *second_channel;

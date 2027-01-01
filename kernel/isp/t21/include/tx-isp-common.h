@@ -425,6 +425,11 @@ struct isp_buf_info {
 	uint32_t size;
 };
 
+/* the vendor's kernels have it in linux/videodev2.h */
+#ifndef VIDIOC_DEFAULT_CMD_LISTEN_BUF
+#define VIDIOC_DEFAULT_CMD_LISTEN_BUF	 _IOR('V', BASE_VIDIOC_PRIVATE - 1, int)
+#endif
+
 #define VIDIOC_REGISTER_SENSOR		 _IOW('V', BASE_VIDIOC_PRIVATE + 1, struct tx_isp_sensor_register_info)
 #define VIDIOC_RELEASE_SENSOR		 _IOW('V', BASE_VIDIOC_PRIVATE + 2, struct tx_isp_sensor_register_info)
 #define VIDIOC_SET_FRAME_FORMAT		_IOWR('V', BASE_VIDIOC_PRIVATE + 3, struct frame_image_format)
