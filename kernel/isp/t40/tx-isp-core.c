@@ -2038,7 +2038,7 @@ static int tx_isp_core_probe(struct platform_device *pdev)
 	struct tx_isp_core_device *core;
 	int i;
 
-	BUILD_BUG_ON(sizeof(*core) != 0x4e4);
+	BUILD_BUG_ON_LAYOUT(sizeof(*core) != 0x4e4);
 	core = private_kmalloc(sizeof(*core), GFP_KERNEL);
 	if (!core) {
 		ISP_ERROR("[ %s:%d ] Failed to allocate sensor device\n", __func__, __LINE__);

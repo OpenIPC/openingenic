@@ -2127,7 +2127,7 @@ static int tx_isp_probe(struct platform_device *pdev)
 	memset(ispdev, 0, sizeof(*ispdev));
 
 	/* the sensors' drivers and the library have these layouts too */
-	BUILD_BUG_ON(sizeof(struct tx_isp_subdev) != 0x114);
+	BUILD_BUG_ON_LAYOUT(sizeof(struct tx_isp_subdev) != 0x114);
 	BUILD_BUG_ON(sizeof(struct tx_isp_video_in) != 0x58);
 	BUILD_BUG_ON(sizeof(struct tisp_ae_algo_func) != 0x88);
 	BUILD_BUG_ON(sizeof(struct tisp_ae_algo_info) != 0x7d2);

@@ -342,7 +342,7 @@ static void __fill_tisp_buffer(struct fs_vb2_buffer *vb, struct tisp_buffer *b)
 		break;
 	case FS_VB2_BUF_STATE_ERROR:
 		b->flags |= TISP_BUF_FLAG_ERROR;
-		/* fall through */
+		fallthrough;
 	case FS_VB2_BUF_STATE_DONE:
 		b->flags |= TISP_BUF_FLAG_DONE;
 		break;

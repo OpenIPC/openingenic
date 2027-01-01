@@ -449,7 +449,7 @@ static int tx_isp_csi_probe(struct platform_device *pdev)
 	struct resource *res = NULL;
 	int i, ret = ISP_SUCCESS;
 
-	BUILD_BUG_ON(offsetof(struct tx_isp_csi_device, dual) != 0x24c);
+	BUILD_BUG_ON_LAYOUT(offsetof(struct tx_isp_csi_device, dual) != 0x24c);
 	csd = (struct tx_isp_csi_device *)private_kmalloc(sizeof(*csd), GFP_KERNEL);
 	if(!csd){
 		ISP_ERROR("Failed to allocate csi device\n");

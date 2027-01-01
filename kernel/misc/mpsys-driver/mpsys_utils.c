@@ -15,6 +15,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
+#include <linux/version.h>
 #include <asm/setup.h>
 
 #include "mpsys.h"
@@ -35,7 +36,11 @@ static DEFINE_MUTEX(nmem_mutex);
 static u32 nmem_next, nmem_left;
 
 /* a semaphore, as another thread than the one that locked may unlock */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+static DEFINE_SEMAPHORE(nna_sem, 1);
+#else
 static DEFINE_SEMAPHORE(nna_sem);
+#endif
 static DEFINE_SPINLOCK(nna_owner_lock);
 static struct file *nna_file;
 static pid_t nna_tgid;
@@ -181,6 +186,17 @@ static struct miscdevice mpsys_utils_miscdev = {
 	.fops	= &mpsys_utils_fops,
 };
 
+static int read_file(struct file *file, char *buf, int len)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
+	loff_t pos = 0;
+
+	return kernel_read(file, buf, len, &pos);
+#else
+	return kernel_read(file, 0, buf, len);
+#endif
+}
+
 /* nmem=<size>[KM]@<start>; the kernel does not export its command line */
 static int nmem_read_cmdline(void)
 {
@@ -197,7 +213,7 @@ static int nmem_read_cmdline(void)
 		pr_err("mpsys: can't open /proc/cmdline\n");
 		goto out;
 	}
-	len = kernel_read(file, 0, buf, COMMAND_LINE_SIZE);
+	len = read_file(file, buf, COMMAND_LINE_SIZE);
 	filp_close(file, NULL);
 	if (len <= 0)
 		goto out;
