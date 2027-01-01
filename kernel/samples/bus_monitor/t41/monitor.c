@@ -630,7 +630,7 @@ static int monitor_probe(struct platform_device *pdev)
 
 	/* proc info */
 	monitor->proc = jz_proc_mkdir("bus_monitor");
-	if (!monitor->proc || !proc_create_data("check", S_IRUGO, monitor->proc, &monitor_cmd_fops, monitor)) {
+	if (!monitor->proc || !proc_create_data("check", S_IRUGO | S_IWUSR, monitor->proc, &monitor_cmd_fops, monitor)) {
 		dev_err(&pdev->dev, "create proc entry failed!\n");
 		ret = -ENOMEM;
 		goto err_proc;
@@ -687,6 +687,7 @@ static struct platform_driver jz_monitor_driver = {
 	.driver = {
 		.name = "jz-monitor",
 		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 

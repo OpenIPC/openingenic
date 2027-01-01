@@ -210,7 +210,7 @@ static int __init init_rtc(void)
 	g_rtc_proc = jz_proc_mkdir("rtc");
 	if (!g_rtc_proc)
 		return -ENOMEM;
-	if (!proc_create_data("date", S_IRUGO, g_rtc_proc, &rtc_proc_fops, NULL)) {
+	if (!proc_create_data("date", S_IRUGO | S_IWUSR, g_rtc_proc, &rtc_proc_fops, NULL)) {
 		ret = -ENOMEM;
 		goto err_proc;
 	}

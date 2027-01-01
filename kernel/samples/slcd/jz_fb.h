@@ -92,14 +92,18 @@ static inline void reg_write(struct jzfb *jzfb, int offset, unsigned long val)
 	writel(val, jzfb->base + offset);
 }
 
+/*
+ * The numbers are those of the SDK. JZFB_SET_FRAME_CONFIG takes a struct jzfb_frm_desc, whatever size its number says. The
+ * three that are marked are not there, the ioctl returns -ENOTTY.
+ */
 #define JZFB_SET_FRAME_CONFIG		_IOWR('F', 0x600, struct jzfb_framedesc **)
 
-#define JZFB_GET_FRAME_CONFIG		_IOR('F', 0x610, struct jzfb_framedesc **)
+#define JZFB_GET_FRAME_CONFIG		_IOR('F', 0x610, struct jzfb_framedesc **)	/* not there */
 #define JZFB_GET_MODE				_IOR('F', 0x611, struct fb_videomode)
-#define JZFB_GET_FRM_END			_IOR('F', 0x613, struct jzfb_framedesc)
+#define JZFB_GET_FRM_END			_IOR('F', 0x613, struct jzfb_framedesc)	/* not there */
 
 #define JZFB_ENABLE					_IOW('F', 0x620, int)
 #define JZFB_DISABLE				_IOW('F', 0x621, int)
-#define JZFB_SLCD_NEXT_FRM			_IOW('F', 0x623, int)
+#define JZFB_SLCD_NEXT_FRM			_IOW('F', 0x623, int)	/* not there */
 
 #endif /* __JZ_FB_V14_H__ */

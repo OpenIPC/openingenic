@@ -712,8 +712,6 @@ static int jzfb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		return jzfb_set_frmdesc(jzfb, &frm_cfg);
 	}
-	case JZFB_GET_FRAME_CONFIG:
-		break;
 	case JZFB_ENABLE:
 		jzfb_enable(info);
 		break;
@@ -1572,6 +1570,7 @@ static struct platform_driver jzfb_driver = {
 	.driver = {
 		.name = "jz-fb",
 		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 #ifdef CONFIG_PM
 		.pm = &jzfb_pm_ops,
 #endif

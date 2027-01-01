@@ -31,7 +31,6 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/platform_device.h>
-#include <linux/miscdevice.h>
 #include <linux/mfd/core.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
 #include <linux/mfd/ingenic-tcu.h>
@@ -45,13 +44,9 @@
 #define TIMER_MAX_PERIOD_MS (0xffff * 1000 / TIMER_FREQ)	/* 174 ms with a 24 MHz crystal */
 #define TIMER_DEF_PERIOD (TIMER_FREQ / 600)			/* until period_ms is written */
 
-/* If more than 2 devices, their mdev.name name cannot be the same. */
-#define MISC_DEV_NAME "sample_timer"
-
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
 
-/* On this kernel the channel comes from timer_match below, this is only the driver's name */
-#define TIMER_DRV_NAME "tcu_chn2"
+/* On this kernel the channel comes from timer_match below */
 
 typedef struct ingenic_tcu_chn timer_chn_t;
 
@@ -109,7 +104,12 @@ static int timer_chn_irq(struct platform_device *pdev, timer_chn_t *chn)
 
 #else
 
-#define TIMER_DRV_NAME "tcu_chn0"	/* Match TCU Channel name */
+/* the timer channel; the driver has its own name, as other drivers are called like a channel, too */
+static const struct platform_device_id timer_ids[] = {
+	{ "tcu_chn0" },
+	{},
+};
+#define TIMER_IDS timer_ids
 
 typedef struct jz_tcu_chn timer_chn_t;
 
@@ -167,7 +167,6 @@ static int timer_chn_irq(struct platform_device *pdev, timer_chn_t *chn)
 struct sample_timer_data {
 	struct device *dev;
 	const struct mfd_cell *cell;
-	struct miscdevice mdev;
 
 	int irq;
 	timer_chn_t *tcu_chn;
@@ -306,7 +305,7 @@ static int sample_timer_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to get irq: %d\n", ret);
 		goto err_free;
 	}
-	ret = request_irq(timer_data->irq, sample_timer_interrupt, 0, MISC_DEV_NAME, timer_data);
+	ret = request_irq(timer_data->irq, sample_timer_interrupt, 0, "sample_timer", timer_data);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to request irq %d\n", ret);
 		goto err_free;
@@ -315,23 +314,12 @@ static int sample_timer_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, timer_data);
 
-	timer_data->mdev.minor = MISC_DYNAMIC_MINOR;
-	timer_data->mdev.name = MISC_DEV_NAME;
-	timer_data->mdev.fops = NULL;
-	ret = misc_register(&timer_data->mdev);
-	if (ret < 0) {
-		dev_err(&pdev->dev, "misc_register failed\n");
-		goto err_irq;
-	}
-
 	ret = sysfs_create_group(&pdev->dev.kobj, &sample_timer_attr_group);
 	if (ret < 0)
-		goto err_sysfs_create;
+		goto err_irq;
 
 	return 0;
 
-err_sysfs_create:
-	misc_deregister(&timer_data->mdev);
 err_irq:
 	free_irq(timer_data->irq, timer_data);
 err_free:
@@ -344,7 +332,6 @@ static int sample_timer_remove(struct platform_device *pdev)
 	struct sample_timer_data *timer_data = platform_get_drvdata(pdev);
 
 	sysfs_remove_group(&pdev->dev.kobj, &sample_timer_attr_group);
-	misc_deregister(&timer_data->mdev);
 	if (timer_data->running)
 		sample_timer_stop(timer_data);
 	free_irq(timer_data->irq, timer_data);
@@ -362,10 +349,13 @@ MODULE_DEVICE_TABLE(of, timer_match);
 #endif
 
 static struct platform_driver sample_timer_driver = {
+#ifdef TIMER_IDS
+	.id_table = TIMER_IDS,
+#endif
 	.probe	= sample_timer_probe,
 	.remove	= sample_timer_remove,
 	.driver = {
-		.name	= TIMER_DRV_NAME,
+		.name	= "sample_timer",
 		.of_match_table = of_match_ptr(timer_match),
 		.owner	= THIS_MODULE,
 	},

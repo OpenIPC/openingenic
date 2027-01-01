@@ -519,6 +519,7 @@ static struct platform_driver jz_monitor_driver = {
 	.driver = {
 		.name = "jz-monitor",
 		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 

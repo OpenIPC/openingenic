@@ -123,6 +123,10 @@ static struct jz_spi_support jz_spi_nand_support_table[] = {
 	},
 };
 
+/* The chip's own ECC; off for raw access */
+#define SPINAND_ECC_ADDR	0xb0
+#define SPINAND_ECC_ON		0x10
+
 static struct jz_spi_nand_platform_data jz_spi_nand_data = {
 	.jz_spi_support = jz_spi_nand_support_table,
 	.num_spi_flash  = ARRAY_SIZE(jz_spi_nand_support_table),
@@ -142,7 +146,10 @@ static struct spi_board_info jz_spi0_board_info = {
 /* Device created by this module, if the board didn't bring one */
 static struct spi_device *jz_spi_nand_device;
 
-/* Send tx, then read rx in the same chip select, if there is an rx */
+/*
+ * Send tx, then read rx in the same chip select, if there is an rx.  Ingenic's SPI
+ * driver ends the chip select only after a transfer with cs_change.
+ */
 static int jz_spi_transfer(struct spi_device *spi, const void *tx, size_t txlen,
 			   void *rx, size_t rxlen)
 {
@@ -423,7 +430,7 @@ static int jz_spinand_check_oob(struct mtd_info *mtd, loff_t addr, struct mtd_oo
 	if (ooblen) {
 		if (ops->ooboffs >= mtd->oobsize)
 			return -EINVAL;
-		oobpages = DIV_ROUND_UP(ooblen, mtd->oobsize - ops->ooboffs);
+		oobpages = DIV_ROUND_UP(ops->ooboffs + ooblen, mtd->oobsize);
 	}
 	pages = max(pages, oobpages);
 	if (pages > ((unsigned int)mtd->size - (unsigned int)addr + mtd->writesize - 1) / mtd->writesize)
@@ -441,17 +448,22 @@ static int jz_spinand_read_oob(struct mtd_info *mtd, loff_t addr, struct mtd_oob
 	size_t ooblen = ops->oobbuf ? ops->ooblen : 0;
 	u_char *buf = ops->datbuf;
 	u_char *oob = ops->oobbuf;
+	unsigned int ooboffs = ops->ooboffs;	/* only in the first page */
 	int pages = jz_spinand_check_oob(mtd, addr, ops);
+	bool raw = ops->mode == MTD_OPS_RAW;
 	int bitflips = 0;
+	int err;
 	int ret = 0;
 
 	if (pages < 0)
 		return pages;
 
 	mutex_lock(&flash->lock);
-	for (; pages; pages--, page++) {
+	if (raw)
+		ret = jz_spi_nandflash_set_feature(flash, SPINAND_ECC_ADDR, 0);
+	for (; pages && ret >= 0; pages--, page++) {
 		size_t rlen = min_t(size_t, len, mtd->writesize - column);
-		size_t olen = min_t(size_t, ooblen, mtd->oobsize - ops->ooboffs);
+		size_t olen = min_t(size_t, ooblen, mtd->oobsize - ooboffs);
 
 		if (rlen) {
 			ret = jz_spi_nandflash_read_page(flash, page, column, rlen, buf);
@@ -465,7 +477,7 @@ static int jz_spinand_read_oob(struct mtd_info *mtd, loff_t addr, struct mtd_oob
 		}
 		if (olen) {
 			ret = jz_spi_nandflash_read_page(flash, page,
-							 mtd->writesize + ops->ooboffs, olen, oob);
+							 mtd->writesize + ooboffs, olen, oob);
 			if (ret == -EBADMSG)
 				memset(oob, 0, olen);
 			if (ret < 0)
@@ -474,7 +486,13 @@ static int jz_spinand_read_oob(struct mtd_info *mtd, loff_t addr, struct mtd_oob
 			ops->oobretlen += olen;
 			oob += olen;
 			ooblen -= olen;
+			ooboffs = 0;
 		}
+	}
+	if (raw) {
+		err = jz_spi_nandflash_set_feature(flash, SPINAND_ECC_ADDR, SPINAND_ECC_ON);
+		if (ret >= 0 && err)
+			ret = err;
 	}
 	mutex_unlock(&flash->lock);
 
@@ -489,8 +507,11 @@ static int jz_spinand_write_oob(struct mtd_info *mtd, loff_t addr, struct mtd_oo
 	size_t ooblen = ops->oobbuf ? ops->ooblen : 0;
 	const u_char *buf = ops->datbuf;
 	const u_char *oob = ops->oobbuf;
+	unsigned int ooboffs = ops->ooboffs;	/* only in the first page */
 	int pages = jz_spinand_check_oob(mtd, addr, ops);
+	bool raw = ops->mode == MTD_OPS_RAW;
 	int ret = 0;
+	int err;
 
 	if (pages < 0)
 		return pages;
@@ -498,12 +519,14 @@ static int jz_spinand_write_oob(struct mtd_info *mtd, loff_t addr, struct mtd_oo
 		return -EINVAL;
 
 	mutex_lock(&flash->lock);
-	for (; pages; pages--, page++) {
+	if (raw)
+		ret = jz_spi_nandflash_set_feature(flash, SPINAND_ECC_ADDR, 0);
+	for (; pages && !ret; pages--, page++) {
 		size_t wlen = min_t(size_t, len, mtd->writesize);
-		size_t olen = min_t(size_t, ooblen, mtd->oobsize - ops->ooboffs);
+		size_t olen = min_t(size_t, ooblen, mtd->oobsize - ooboffs);
 
 		ret = jz_spi_nandflash_write_page(flash, page, buf, wlen,
-						  oob, ops->ooboffs, olen);
+						  oob, ooboffs, olen);
 		if (ret)
 			break;
 		ops->retlen += wlen;
@@ -512,6 +535,12 @@ static int jz_spinand_write_oob(struct mtd_info *mtd, loff_t addr, struct mtd_oo
 		len -= wlen;
 		oob += olen;
 		ooblen -= olen;
+		ooboffs = 0;
+	}
+	if (raw) {
+		err = jz_spi_nandflash_set_feature(flash, SPINAND_ECC_ADDR, SPINAND_ECC_ON);
+		if (!ret)
+			ret = err;
 	}
 	mutex_unlock(&flash->lock);
 
@@ -639,7 +668,7 @@ static int jz_spi_nand_ext_init(struct jz_spi_nandflash *flash)
 	int ret;
 
 	/* enable ecc */
-	ret = jz_spi_nandflash_set_feature(flash, 0xb0, 0x10);
+	ret = jz_spi_nandflash_set_feature(flash, SPINAND_ECC_ADDR, SPINAND_ECC_ON);
 	if (ret)
 		return ret;
 	/* no block protection */
@@ -689,6 +718,10 @@ static int jz_spi_nandflash_probe(struct spi_device *spi)
 	if (!flash->command || !flash->status || !flash->data)
 		goto err_free;
 
+	/*
+	 * As in the SDK, without spi_setup(): that would make the chip select active
+	 * high, which the chip isn't.
+	 */
 	spi->mode = SPI_MODE_3 | SPI_CS_HIGH | SPI_LSB_FIRST | SPI_CPOL | SPI_CPHA;
 
 	params = jz_spi_flash_probe(flash, pdata);

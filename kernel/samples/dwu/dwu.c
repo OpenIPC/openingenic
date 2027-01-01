@@ -143,6 +143,7 @@ static int dwu_start(struct jz_dwu *dwu, const struct dwu_param *ip)
 	spin_lock_irqsave(&dwu->lock, flags);
 	dwu_stop(dwu);
 	spin_unlock_irqrestore(&dwu->lock, flags);
+	synchronize_irq(dwu->irq);	/* it must not end the next watch */
 
 	return left ? left : -ETIMEDOUT;
 }
@@ -327,6 +328,7 @@ static struct platform_driver jz_dwu_driver = {
 	.driver = {
 		.name = "jz-dwu",
 		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 

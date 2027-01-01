@@ -24,6 +24,8 @@ On a chip that is not listed a sample builds nothing.
 
 - The modules keep the names they have in the SDK, so only one sample with the same module can be built at a time.
   `stepper_motor` and `stepper_motor2` take the place of `misc/motor`, which has the same module name.
+- Motor, timer and PWM drivers each take a timer channel: one channel serves only the driver that is loaded first. The timer
+  samples use channel 0 (T30, T31) or 3 (T23, T40, T41), `stepper_motor2` uses 3, too.
 - Pins and limits are those of the SDK's examples. Change them for your board before you load a motor or display driver.
 - `slcd` needs a kernel with `CONFIG_FB`; `spi_nand` and `motor3_ms419xx` need one with SPI.
 - `spi_nand` and the MX35LF2GE4AB: this chip probably needs a plane bit in its address, which the driver does not send.

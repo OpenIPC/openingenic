@@ -215,12 +215,20 @@ static int timer_remove(struct platform_device *pdev)
 	return 0;
 }
 
+/* the timer channel; the driver has its own name, as other drivers are called like a channel, too */
+static const struct platform_device_id timer_ids[] = {
+	{ "tcu_chn3" },
+	{},
+};
+
 static struct platform_driver timer_driver = {
+	.id_table = timer_ids,
 	.probe = timer_probe,
 	.remove = timer_remove,
 	.driver = {
-		.name = "tcu_chn3",
+		.name = "timer-t23",
 		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 
