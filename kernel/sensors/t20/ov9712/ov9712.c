@@ -366,7 +366,7 @@ int ov9712_write(struct v4l2_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int ov9712_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ov9712_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -518,8 +518,8 @@ static int ov9712_init(struct v4l2_subdev *sd, u32 enable)
 static int ov9712_s_stream(struct v4l2_subdev *sd, int enable)
 {
 	int ret = 0;
-	unsigned char val_h;
-	unsigned char val_l;
+	unsigned char __maybe_unused val_h;
+	unsigned char __maybe_unused val_l;
 	if (enable) {
 		ret = ov9712_write_array(sd, ov9712_stream_on);
 		printk("ov9712 stream on\n");

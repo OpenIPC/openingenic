@@ -625,7 +625,7 @@ int ps5520_write(struct tx_isp_subdev *sd, unsigned char reg, unsigned char valu
 	return ret;
 }
 
-static int ps5520_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ps5520_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

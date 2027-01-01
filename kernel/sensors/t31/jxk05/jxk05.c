@@ -436,7 +436,7 @@ static struct tx_isp_sensor_win_setting jxk05_win_sizes[] = {
 	},
 };
 
-static enum v4l2_mbus_pixelcode jxk05_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused jxk05_mbus_code[] = {
 	V4L2_MBUS_FMT_SRGGB10_1X10,
 };
 
@@ -501,7 +501,7 @@ int jxk05_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxk05_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxk05_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

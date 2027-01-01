@@ -459,7 +459,7 @@ static int jxf355p_reset(struct tx_isp_subdev *sd, int val)
 	return 0;
 }
 
-static int jxf355p_detect(struct tx_isp_subdev *sd, unsigned int *ident)
+static int __maybe_unused jxf355p_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 {
 	unsigned char v;
 	int ret;

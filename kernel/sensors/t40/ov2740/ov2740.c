@@ -749,8 +749,8 @@ static int sensor_attr_check(struct tx_isp_subdev *sd)
 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
 	struct tx_isp_sensor_register_info *info = &sensor->info;
 	struct i2c_client *client = tx_isp_get_subdevdata(sd);
-	unsigned long rate;
-	int ret = 0;
+	unsigned long __maybe_unused rate;
+	int __maybe_unused ret = 0;
 
 	switch(info->default_boot){
 	case 0:

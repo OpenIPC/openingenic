@@ -28,6 +28,10 @@
 #include <sensor-common.h>
 #include <txx-funcs.h>
 
+#ifndef fallthrough
+#define fallthrough do {} while (0)
+#endif
+
 #define SC301IOT_CHIP_ID_H	(0xcc)
 #define SC301IOT_CHIP_ID_L	(0x40)
 #define SC301IOT_REG_END	0xffff
@@ -1040,6 +1044,7 @@ static int sc301iot_set_fps(struct tx_isp_subdev *sd, int fps)
 	case 1:
 		sclk = SC301IOT_SUPPORT_25FPS_HDR_SCLK;
 		max_fps = TX_SENSOR_MAX_FPS_25;
+		fallthrough;
 	default:
 		ISP_ERROR("Now we do not support this framerate!!!\n");
 	}

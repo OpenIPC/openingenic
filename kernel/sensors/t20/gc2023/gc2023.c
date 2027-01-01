@@ -671,7 +671,7 @@ static int gc2023_write(struct v4l2_subdev *sd, unsigned char reg, unsigned char
 }
 
 
-static int gc2023_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused gc2023_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

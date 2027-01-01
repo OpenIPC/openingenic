@@ -2209,7 +2209,7 @@ int os04c10_write(struct tx_isp_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int os04c10_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused os04c10_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -2299,7 +2299,7 @@ static int os04c10_set_expo(struct tx_isp_subdev *sd, int value)
 
 	return 0;
 }
-static int os04c10_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused os04c10_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 	unsigned int expo = value;
@@ -2327,7 +2327,7 @@ static int os04c10_set_integration_time_short(struct tx_isp_subdev *sd, int valu
 	return 0;
 }
 
-static int os04c10_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused os04c10_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
