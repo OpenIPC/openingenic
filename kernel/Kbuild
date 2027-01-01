@@ -37,6 +37,7 @@ endif
 ifeq ($(CONFIG_SOC_T23)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
 include $(src)/misc/jz-aes/Kbuild
 include $(src)/misc/jz-des/Kbuild
+include $(src)/misc/jz-dtrng/Kbuild
 include $(src)/misc/jz-hash/Kbuild
 include $(src)/misc/jz-rsa/Kbuild
 endif
@@ -44,7 +45,6 @@ endif
 ifeq ($(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
 include $(src)/misc/mpsys-driver/Kbuild
 include $(src)/misc/soc-nna/Kbuild
-include $(src)/misc/jz-dtrng/Kbuild
 endif
 
 #### SENSORS ####
