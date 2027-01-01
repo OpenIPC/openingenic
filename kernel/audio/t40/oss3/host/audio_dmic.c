@@ -486,6 +486,8 @@ static int dmic_probe(struct platform_device *pdev)
 		audio_err_print("failed to init dmic dma config.\n");
 		goto err_init_dmic_dma;
 	}
+	if (AUDIO_NEW_KERNEL)	/* remove uses it */
+		spin_lock_init(&dmic->pipe_lock);
 	dmic_pipe->priv = dmic;
 	dmic->pipe = dmic_pipe;
 
