@@ -32,7 +32,7 @@
 #include <linux/ioctl.h>
 #include <linux/miscdevice.h>
 #include <soc/base.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 #include <dt-bindings/dma/ingenic-pdma.h>
 #define DES_DMA_TX	INGENIC_DMA_REQ_DES_TX
 #define DES_DMA_RX	INGENIC_DMA_REQ_DES_RX
@@ -40,11 +40,19 @@
 #else
 #include <soc/irq.h>
 #include <mach/jzdma.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define DES_DMA_TX	JZDMA_REQ_DES_TX
+#define DES_DMA_RX	JZDMA_REQ_DES_RX
+#else
 #define DES_DMA_TX	GET_MAP_TYPE(JZDMA_REQ_DES)
 #define DES_DMA_RX	GET_MAP_TYPE(JZDMA_REQ_DES)
+#endif
 #define DES_CLK		"des"
 #endif
 #include "jz-des.h"
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 
 /*
  * 32 bytes a burst.  The DMA driver of kernel 3.10 wants bytes here, that of 4.4 words.  Ingenic's driver has 8 on T31 too,
@@ -291,6 +299,11 @@ static const struct file_operations des_fops = {
 	.release = des_release,
 };
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define des_dma_request(mask, filter, des, type) ingenic_dma_request_channel(type)
+#else
+#define des_dma_request(mask, filter, des, type) dma_request_channel(mask, filter, des)
+
 static bool des_dma_tx_filter(struct dma_chan *chan, void *param)
 {
 	return ((struct des_operation *)param)->dma_tx_type == (int)chan->private;
@@ -300,6 +313,7 @@ static bool des_dma_rx_filter(struct dma_chan *chan, void *param)
 {
 	return ((struct des_operation *)param)->dma_rx_type == (int)chan->private;
 }
+#endif
 
 static int des_dma_prepare(struct des_operation *des)
 {
@@ -309,12 +323,12 @@ static int des_dma_prepare(struct des_operation *des)
 
 	dma_cap_zero(mask);
 	dma_cap_set(DMA_SLAVE, mask);
-	des->dma_chan_tx = dma_request_channel(mask, des_dma_tx_filter, des);
+	des->dma_chan_tx = des_dma_request(mask, des_dma_tx_filter, des, DES_DMA_TX);
 	if (!des->dma_chan_tx) {
 		printk("Request DMA TX channel error!\n");
 		return -EBUSY;
 	}
-	des->dma_chan_rx = dma_request_channel(mask, des_dma_rx_filter, des);
+	des->dma_chan_rx = des_dma_request(mask, des_dma_rx_filter, des, DES_DMA_RX);
 	if (!des->dma_chan_rx) {
 		printk("Request DMA RX channel error!\n");
 		dma_release_channel(des->dma_chan_tx);

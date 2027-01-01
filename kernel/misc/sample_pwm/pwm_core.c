@@ -18,6 +18,11 @@
 #include <soc/extal.h>
 #include <soc/gpio.h>
 #include <linux/slab.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc_tcu.h"
+#include "sample_pwm.h"
+#endif
 
 #if defined(CONFIG_SOC_T30) || defined(CONFIG_SOC_T21) || defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 #define PWM_NUM		8
@@ -313,7 +318,7 @@ static int jz_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm,
 	return 0;
 }
 
-int jz_pwm_set_polarity(struct pwm_chip *chip,struct pwm_device *pwm, enum pwm_polarity polarity)
+static int jz_pwm_set_polarity(struct pwm_chip *chip,struct pwm_device *pwm, enum pwm_polarity polarity)
 {
 	struct jz_pwm_chip *jz = to_jz(chip);
 #if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
@@ -331,6 +336,71 @@ int jz_pwm_set_polarity(struct pwm_chip *chip,struct pwm_device *pwm, enum pwm_p
 	return 0;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+/*
+ * A new kernel has its own PWM driver, and a module can no longer name the PWM that it wants. So the channels do not
+ * become PWM chips here: sample_pwm_hal calls these functions for them.
+ */
+static struct jz_pwm_chip *jz_pwm_chips[PWM_NUM];
+static struct pwm_device jz_pwm_devices[PWM_NUM];
+
+struct pwm_device *sample_pwm_get(int id)
+{
+	if (id < 0 || id >= PWM_NUM || !jz_pwm_chips[id])
+		return ERR_PTR(-ENODEV);
+	return &jz_pwm_devices[id];
+}
+EXPORT_SYMBOL_GPL(sample_pwm_get);
+
+int sample_pwm_config(struct pwm_device *pwm, int duty_ns, int period_ns)
+{
+	return jz_pwm_config(&jz_pwm_chips[pwm->hwpwm]->chip, pwm, duty_ns, period_ns);
+}
+EXPORT_SYMBOL_GPL(sample_pwm_config);
+
+int sample_pwm_set_polarity(struct pwm_device *pwm, enum pwm_polarity polarity)
+{
+	return jz_pwm_set_polarity(&jz_pwm_chips[pwm->hwpwm]->chip, pwm, polarity);
+}
+EXPORT_SYMBOL_GPL(sample_pwm_set_polarity);
+
+/* as in the PWM core of the vendor kernels, only the first of several calls does something */
+int sample_pwm_enable(struct pwm_device *pwm)
+{
+	if (jz_pwm_en[pwm->hwpwm])
+		return 0;
+	return jz_pwm_enable(&jz_pwm_chips[pwm->hwpwm]->chip, pwm);
+}
+EXPORT_SYMBOL_GPL(sample_pwm_enable);
+
+void sample_pwm_disable(struct pwm_device *pwm)
+{
+	if (jz_pwm_en[pwm->hwpwm])
+		jz_pwm_disable(&jz_pwm_chips[pwm->hwpwm]->chip, pwm);
+}
+EXPORT_SYMBOL_GPL(sample_pwm_disable);
+
+static int jz_pwm_chip_add(struct jz_pwm_chip *jz, struct device *dev)
+{
+	int id = to_platform_device(dev)->id;
+
+	jz->dev = dev;
+	jz_pwm_devices[id].hwpwm = id;
+	jz_pwm_devices[id].flags = 1;	/* config() turns the output on if there is any flag */
+	jz_pwm_chips[id] = jz;
+	return jz_pwm_request(&jz->chip, &jz_pwm_devices[id]);
+}
+
+static int jz_pwm_chip_remove(struct jz_pwm_chip *jz)
+{
+	int id = to_platform_device(jz->dev)->id;
+
+	sample_pwm_disable(&jz_pwm_devices[id]);
+	jz_pwm_chips[id] = NULL;
+	jz_pwm_free(&jz->chip, &jz_pwm_devices[id]);
+	return 0;
+}
+#else
 static const struct pwm_ops jz_pwm_ops = {
 	.request = jz_pwm_request,
 	.free = jz_pwm_free,
@@ -340,6 +410,21 @@ static const struct pwm_ops jz_pwm_ops = {
 	.disable = jz_pwm_disable,
 	.owner = THIS_MODULE,
 };
+
+static int jz_pwm_chip_add(struct jz_pwm_chip *jz, struct device *dev)
+{
+	jz->chip.dev = dev;
+	jz->chip.ops = &jz_pwm_ops;
+	jz->chip.npwm = PWM_NUM;
+	jz->chip.base = -1;
+	return pwmchip_add(&jz->chip);
+}
+
+static int jz_pwm_chip_remove(struct jz_pwm_chip *jz)
+{
+	return pwmchip_remove(&jz->chip);
+}
+#endif
 
 static int jz_pwm_probe(struct platform_device *pdev)
 {
@@ -359,18 +444,13 @@ static int jz_pwm_probe(struct platform_device *pdev)
 		goto err_free;
 	}
 
-	jz->chip.dev = &pdev->dev;
-	jz->chip.ops = &jz_pwm_ops;
-	jz->chip.npwm = PWM_NUM;
-	jz->chip.base = -1;
-
 #if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 	jz->pwm_chrs->tcu_cha = (struct ingenic_tcu_chn *)jz->cell->platform_data;
 #else
 	jz->pwm_chrs->tcu_cha = (struct jz_tcu_chn *)jz->cell->platform_data;
 #endif
 
-	ret = pwmchip_add(&jz->chip);
+	ret = jz_pwm_chip_add(jz, &pdev->dev);
 	if (ret < 0) {
 		printk("%s[%d] ret = %d\n", __func__,__LINE__, ret);
 		goto err_free;
@@ -392,7 +472,7 @@ static int jz_pwm_remove(struct platform_device *pdev)
 	struct jz_pwm_chip *jz = platform_get_drvdata(pdev);
 	int ret;
 
-	ret = pwmchip_remove(&jz->chip);
+	ret = jz_pwm_chip_remove(jz);
 	if (ret < 0)
 		return ret;
 

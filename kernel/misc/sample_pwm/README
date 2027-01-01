@@ -19,3 +19,9 @@ operation.
 3. Notes:
 T30 uses PC group GPIO by default. If you use the PB group GPIO, you need to make the following modifications manually.
 Kernel file arch/mips/xburst/soc-t21/common/platform.c jzpwm_pdata PC17, PC18 changed to PB17, PB18
+
+4. Kernel 7.3
+The kernel has PWM drivers of its own (CONFIG_PWM_JZ4740 for T10 to T40, CONFIG_PWM_INGENIC for T41) with the usual interface
+in /sys/class/pwm. Use them unless your application needs /dev/pwm. A channel can only belong to one of the two: whoever comes
+later gets an error.
+On T41 these timers have no PWM output at all, with any kernel: use the kernel's driver there.

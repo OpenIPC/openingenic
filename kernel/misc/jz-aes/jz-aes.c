@@ -31,13 +31,14 @@
 #include <linux/ioctl.h>
 #include <linux/miscdevice.h>
 #include <soc/base.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
+#include <dt-bindings/interrupt-controller/mips-irq.h>
 #ifdef CONFIG_SOC_T41
 #include <dt-bindings/interrupt-controller/t41-irq.h>
 #else
 #include <dt-bindings/interrupt-controller/t40-irq.h>
 #endif
-#define AES_IRQ		(IRQ_AES + 8)
+#define AES_IRQ		(IRQ_INTC_BASE + IRQ_AES)
 #define AES_CLK		"gate_aes"
 #else
 #include <soc/irq.h>
@@ -45,6 +46,9 @@
 #define AES_CLK		"aes"
 #endif
 #include "jz-aes.h"
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 
 #define AES_TIMEOUT	msecs_to_jiffies(1000)
 

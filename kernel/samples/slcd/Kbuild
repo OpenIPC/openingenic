@@ -25,7 +25,11 @@ endif
 
 lcd-device-objs := $(DIR)/lcd-device_truly240240.o
 ifeq ($(CONFIG_LCD_CLASS_DEVICE),)
+ifneq ($(filter 3 4,$(VERSION)),)
 lcd-device-objs += $(DIR)/lcd.o
+else
+$(warning samples/slcd: this kernel has no CONFIG_LCD_CLASS_DEVICE, lcd-device will not load)
+endif
 endif
 
 obj-m += jzfb.o lcd-device.o

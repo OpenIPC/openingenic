@@ -1,16 +1,17 @@
-# SPI NAND flash on SSI0 as an MTD device, for the 3.10 kernels of T23, T30 and T31.
+# SPI NAND flash on SSI0 as an MTD device, for T23, T30 and T31.
 #
-# The kernel needs CONFIG_MTD, CONFIG_SPI, CONFIG_JZ_SPI and CONFIG_JZ_SPI0.
+# A 3.10 kernel needs CONFIG_MTD, CONFIG_SPI, CONFIG_JZ_SPI and CONFIG_JZ_SPI0.
 
 ifeq ($(CONFIG_SOC_T23)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31),y)
 
 DIR := samples/spi_nand
 
-ifeq ($(CONFIG_JZ_SPI0),)
+ifeq ($(CONFIG_JZ_SPI0)$(filter-out 3,$(VERSION)),)
 $(warning samples/spi_nand: this kernel has no CONFIG_JZ_SPI0, jz_spi_nand will not load)
 endif
 
-jz_spi_nand-objs := $(DIR)/sample_spi_nand.o
+# a new kernel has a driver for it: the module only brings the device
+jz_spi_nand-objs := $(DIR)/$(if $(filter 3 4,$(VERSION)),sample_spi_nand.o,spi_nand_device.o)
 
 obj-m += jz_spi_nand.o
 

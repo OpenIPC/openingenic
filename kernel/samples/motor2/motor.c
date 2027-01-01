@@ -237,6 +237,11 @@ static void gpio_keys_max_timer(unsigned long _data)
 	spin_unlock_irqrestore(motor->slock, flags);
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+INGENIC_TIMER(gpio_keys_min_timer, struct motor_driver, min_timer)
+INGENIC_TIMER(gpio_keys_max_timer, struct motor_driver, max_timer)
+#endif
+
 static irqreturn_t motor_max_gpio_interrupt(int irq, void *dev_id)
 {
 	struct motor_driver *motor = dev_id;

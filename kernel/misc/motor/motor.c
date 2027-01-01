@@ -55,6 +55,10 @@
 #include <asm/cacheflush.h>
 #include <soc/gpio.h>
 #include "motor.h"
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc_tcu.h"
+#endif
 #define JZ_MOTOR_DRIVER_VERSION "H20171204a-16-jul-23-openipc"
 
 #define HMOTOR2VMOTORRATIO 1

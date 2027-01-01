@@ -1,8 +1,8 @@
-# Bus monitor of the T40 and of the T41: two different units, so two drivers; the T41's for its 4.4 kernel only
+# Bus monitor of the T40 and of the T41: two different units, so two drivers; the T41's not for its 3.10 kernel
 ifeq ($(CONFIG_SOC_T40),y)
 BUS_MONITOR_DIR := samples/bus_monitor/t40
 endif
-ifeq ($(CONFIG_SOC_T41)$(VERSION),y4)
+ifeq ($(CONFIG_SOC_T41)$(filter-out 3,$(VERSION)),y$(filter-out 3,$(VERSION)))
 BUS_MONITOR_DIR := samples/bus_monitor/t41
 endif
 

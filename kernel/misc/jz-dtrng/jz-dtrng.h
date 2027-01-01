@@ -39,7 +39,7 @@ static inline void dtrng_reg_write(struct dtrng_operation *dtrng_ope, int offset
 //	printk("%s, write:0x%08x, val = 0x%08x\n", __func__, dtrng_ope->iomem + offset, val);
 }
 
-void dtrng_bit_set(struct dtrng_operation *dtrng_ope, int offset, unsigned int bit)
+static void dtrng_bit_set(struct dtrng_operation *dtrng_ope, int offset, unsigned int bit)
 {
 	unsigned int tmp = 0;
 
@@ -48,7 +48,7 @@ void dtrng_bit_set(struct dtrng_operation *dtrng_ope, int offset, unsigned int b
 	dtrng_reg_write(dtrng_ope, offset, tmp);
 }
 
-void dtrng_bit_clr(struct dtrng_operation *dtrng_ope, int offset, unsigned int bit)
+static void dtrng_bit_clr(struct dtrng_operation *dtrng_ope, int offset, unsigned int bit)
 {
 	unsigned int tmp = 0;
 
