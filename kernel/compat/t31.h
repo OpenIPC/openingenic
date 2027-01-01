@@ -10,15 +10,19 @@
 #define tx_isp_i2c_client_bound(client)	((client)->driver != NULL)
 #define tx_isp_i2c_client_owner(client)	((client)->driver->driver.owner)
 #define fallthrough			do { } while (0)
+#define tx_isp_fw_thread_prio(task)	do { } while (0)
 
 #else
 
 #include <linux/i2c.h>
+#include <linux/sched.h>
 #include <linux/videodev2.h>
 #include <media/v4l2-ioctl.h>
 
 #define tx_isp_i2c_client_bound(client)	((client)->dev.driver != NULL)
 #define tx_isp_i2c_client_owner(client)	((client)->dev.driver->owner)
+/* the scheduler lets a woken thread wait longer than 3.10 did, and the events of the tuning were lost */
+#define tx_isp_fw_thread_prio(task)	sched_set_fifo_low(task)
 
 /* struct v4l2_buffer as user space has it: the kernel's own has 64-bit times now.  Its ioctl numbers follow the size. */
 #define v4l2_buffer v4l2_buffer_time32

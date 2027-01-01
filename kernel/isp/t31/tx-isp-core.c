@@ -1003,6 +1003,7 @@ static int ispcore_core_ops_init(struct tx_isp_subdev *sd, int on)
 		tisp_deinit();	/* the next try would lose all of it */
 		return -EINVAL;
 	}
+	tx_isp_fw_thread_prio(core->process_thread);
 	core->state = TX_ISP_MODULE_INIT;
 	return 0;
 }
