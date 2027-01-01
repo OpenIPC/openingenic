@@ -2,26 +2,21 @@
 #ifndef __JZ_PROC_H__
 #define __JZ_PROC_H__
 
-#include <linux/namei.h>
+#ifdef CONFIG_INGENIC_CAMERA
+#include <linux/ingenic-camera.h>
+#endif
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 
-/*
- * /proc/jz belongs to the vendor kernel. Here the first module that needs it makes it, and it stays. A path that has
- * the directory in it finds the entry, so nobody has to keep the pointer.
- */
+#ifndef CONFIG_INGENIC_CAMERA
+/* compat.h makes /proc/jz, if it is not there */
 static inline struct proc_dir_entry *jz_proc_mkdir(char *s)
 {
 	char name[64];
-	struct path path;
-
-	if (kern_path("/proc/jz", LOOKUP_FOLLOW, &path) == 0)
-		path_put(&path);
-	else
-		proc_mkdir("jz", NULL);
 
 	snprintf(name, sizeof(name), "jz/%s", s);
 	return proc_mkdir(name, NULL);
 }
+#endif
 
 #endif

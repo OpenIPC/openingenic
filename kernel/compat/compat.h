@@ -17,6 +17,7 @@
 #include <linux/module.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/namei.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/device.h>
@@ -25,6 +26,9 @@
 #include <linux/fs.h>
 #include <linux/gpio.h>
 #include <linux/i2c.h>
+#ifdef CONFIG_INGENIC_CAMERA
+#include <linux/ingenic-camera.h>
+#endif
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/irq.h>
@@ -166,7 +170,7 @@ static inline const char *ingenic_clk_name(const char *id)
 {
 #if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 	static const char * const prefix[] = { "gate_", "div_", "mux_", "cgu_", "ce_" };
-	static const char * const other[][2] = { { "ispm", "isp" } };
+	static const char * const other[][2] = { { "ispm", "isp" }, { "cim", "cim0" } };
 	size_t n;
 	int i;
 
@@ -410,13 +414,51 @@ static inline void ingenic_dma_free_noncoherent(struct device *dev, size_t size,
 }
 #define dma_free_noncoherent ingenic_dma_free_noncoherent
 
-/* takes an address in KSEG0, with or without a device */
-static inline void dma_cache_sync(struct device *dev, void *vaddr, size_t size, enum dma_data_direction dir)
+/*
+ * The callers often pass no device, and the memory may be one that Linux does not manage (rmem=). A kernel with the
+ * camera interfaces knows how to sync that; in another kernel it has to be below 512 MB.
+ */
+static inline void ingenic_dma_sync_single_for_device(struct device *dev, dma_addr_t addr, size_t size,
+						      enum dma_data_direction dir)
 {
 	static struct device none;
 
-	dma_sync_single_for_device(dev ?: &none, virt_to_phys(vaddr), size, dir);
+#ifdef CONFIG_INGENIC_CAMERA
+	if (!dev) {
+		ingenic_phys_cache_sync(addr, size, dir);
+		return;
+	}
+#endif
+	dma_sync_single_for_device(dev ?: &none, addr, size, dir);
 }
+#undef dma_sync_single_for_device
+#define dma_sync_single_for_device ingenic_dma_sync_single_for_device
+
+/* takes an address in KSEG0, with or without a device */
+static inline void dma_cache_sync(struct device *dev, void *vaddr, size_t size, enum dma_data_direction dir)
+{
+	dma_sync_single_for_device(dev, virt_to_phys(vaddr), size, dir);
+}
+
+/* ---- /proc/jz ---- */
+
+/*
+ * The directory belongs to the kernel. If that has not made it, the first module that needs it does, and it stays. A
+ * path that has the directory in it finds the entry, so nobody has to keep the pointer.
+ */
+static inline struct proc_dir_entry *ingenic_proc_mkdir(const char *name, struct proc_dir_entry *parent)
+{
+	struct path path;
+
+	if (!parent && !strncmp(name, "jz/", 3)) {
+		if (kern_path("/proc/jz", LOOKUP_FOLLOW, &path) == 0)
+			path_put(&path);
+		else
+			proc_mkdir("jz", NULL);
+	}
+	return proc_mkdir(name, parent);
+}
+#define proc_mkdir ingenic_proc_mkdir
 
 /* ---- files in the kernel ---- */
 
