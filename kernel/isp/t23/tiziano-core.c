@@ -385,6 +385,30 @@ void tisp_ipc_triger(const struct tisp_sensor_info *sensor)
 	system_reg_write(ISP_START, 1);
 }
 
+/* the lines per second that the sensor sends, blanking included */
+struct tisp_line_rate line_rate;
+
+/*
+ * A new rate changes the height of the sensor driver's frame, in data that stays
+ * after the stream.  The next start sets the rate back to the first one, but not
+ * the height.  Such a pair is wrong: a new rate with the old height.  The lines
+ * per second are then what they were.
+ */
+static void tisp_note_line_rate(const struct tisp_sensor_info *sensor)
+{
+	u32 num = sensor->fps >> 16, den = sensor->fps & 0xffff;
+
+	if (!num || !den || !sensor->total_height)
+		return;
+	if (!strncmp(line_rate.name, sensor->name, sizeof(line_rate.name)) &&
+	    line_rate.total_height == sensor->total_height && line_rate.fps != sensor->fps)
+		return;
+	strlcpy(line_rate.name, sensor->name, sizeof(line_rate.name));
+	line_rate.fps = sensor->fps;
+	line_rate.total_height = sensor->total_height;
+	line_rate.lines = sensor->total_height * num / den;
+}
+
 int tisp_init(int dev, struct tisp_sensor_info *sensor)
 {
 	struct tisp_sensor_info *info = &tisp_par_info.sensor[dev];
@@ -395,6 +419,7 @@ int tisp_init(int dev, struct tisp_sensor_info *sensor)
 	memcpy(info, sensor, sizeof(*info));
 	memset(&tispinfo, 0, sizeof(tispinfo));
 	memcpy(&sensor_info, sensor, sizeof(sensor_info));
+	tisp_note_line_rate(sensor);
 
 	tparams_day = tisp_tuning_alloc();
 	tparams_night = tisp_tuning_alloc();
@@ -588,6 +613,7 @@ int tiziano_sync_sensor_attr(const struct tisp_sensor_info *sensor)
 {
 	const struct tisp_sensor_info *info = &sensor_info;
 
+	tisp_note_line_rate(sensor);
 	sensor_ctrl.max_again = sensor->max_again;
 	sensor_ctrl.max_dgain = sensor->max_dgain;
 	sensor_ctrl.integration_time_apply_delay = info->integration_time_apply_delay;

@@ -240,6 +240,13 @@ struct tisp_wb_attr {
 	u32 stat[4];
 };
 
+struct tisp_line_rate {
+	char name[16];		/* of the sensor */
+	u32 fps;
+	u32 total_height;
+	u32 lines;		/* per second; 0: not known */
+};
+
 struct tisp_fcrop {
 	u8 enable;
 	u32 top;
@@ -471,6 +478,12 @@ int tisp_g_ae_hist(int dev, struct tisp_ae_statis *hist);
 int tisp_s_ae_hist(int dev, struct tisp_ae_statis hist);
 int tisp_s_wdr_en(int dev, int enable);
 int tisp_g_wdr_en(int dev, u32 *enable);
+bool tisp_fcrop_is_inside(u32 left, u32 top, u32 width, u32 height);
+bool tisp_fcrop_fits(int channel, u32 fcrop_width, u32 fcrop_height, u32 width, u32 height);
+bool tisp_channel_may_start(int channel);
+extern struct mutex tisp_fcrop_mlock;
+extern struct tisp_line_rate line_rate;
+u32 ispcore_clk_rate(void);
 int tisp_s_fcrop_control(int dev, struct tisp_fcrop crop);
 void tisp_g_fcrop_control(int dev, struct tisp_fcrop *crop);
 void tisp_s_module_control(int dev, u32 control);

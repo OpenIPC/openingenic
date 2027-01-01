@@ -709,6 +709,9 @@ int tisp_channel_fifo_clear(int channel)
 	return 0;
 }
 
+/* from a check of the front crop until what was checked is set: the channels share it */
+DEFINE_MUTEX(tisp_fcrop_mlock);
+
 /*
  * Can the scalers make their pictures of a front crop?  @channel is to have the
  * size width x height, the others keep theirs; -1: all keep theirs.
@@ -718,7 +721,9 @@ int tisp_channel_fifo_clear(int channel)
  * each picture, and no channel gets one any more until the next boot.  The
  * channels share the clocks.  Measured with 1920x1080 and 640x360 together at
  * nominally 2963 clocks: 2909 pixels work, 3047 do not; at twice that 4266 do.
- * More than twice was never seen to work.
+ * How much is enlarged does not matter: 640x360 and 320x184 together work from
+ * a crop of 78x44, more than eight times, with 6574 pixels at 5927 clocks.  So
+ * for small channels the limit is a little too low.
  */
 bool tisp_fcrop_fits(u32 fcrop_width, u32 fcrop_height, int channel, u32 width, u32 height)
 {
@@ -727,6 +732,8 @@ bool tisp_fcrop_fits(u32 fcrop_width, u32 fcrop_height, int channel, u32 width, 
 	bool enlarge = false;
 	int ch;
 
+	if (!fcrop_width || !fcrop_height)
+		return false;
 	for (ch = 0; ch < TISP_CHANNEL_NUM; ch++) {
 		if (ch == channel) {
 			w = width;
@@ -737,7 +744,8 @@ bool tisp_fcrop_fits(u32 fcrop_width, u32 fcrop_height, int channel, u32 width, 
 		} else {
 			continue;
 		}
-		if (w > fcrop_width * 2 || h > fcrop_height * 2)
+		/* more than the registers hold, or a step of 0; the sum below fits, too */
+		if (w > 0x7fff || h > 0x7fff || w > fcrop_width << 9 || h > fcrop_height << 9)
 			return false;
 		if (w > fcrop_width || h > fcrop_height)
 			enlarge = true;
@@ -769,6 +777,17 @@ bool tisp_channel_fits_fcrop(int channel, const struct tisp_channel_attr *attr)
 	return tisp_fcrop_fits(crop->fcrop_width, crop->fcrop_height, channel,
 			       attr->scaler_enable ? attr->scaler_width : crop->fcrop_width,
 			       attr->scaler_enable ? attr->scaler_height : crop->fcrop_height);
+}
+
+/* since its size was set, other channels may have started, or the crop may be another */
+bool tisp_channel_may_start(int channel)
+{
+	const struct tisp_channel_attr *attr = tisp_channel_attr(channel);
+
+	if (!attr || !ds0_attr.fcrop_enable)
+		return true;
+	return tisp_fcrop_fits(ds0_attr.fcrop_width, ds0_attr.fcrop_height, channel,
+			       attr->scaler_width, attr->scaler_height);
 }
 
 int tisp_channel_attr_set(int channel, struct tisp_channel_attr *attr)

@@ -472,7 +472,7 @@ static int isp_switch_bin(struct isp_core_tuning_driver *tuning, struct tisp_bin
 	return ret;
 }
 
-static void isp_autozoom_set(const struct tuning_autozoom *arg)
+static int isp_autozoom_set(const struct tuning_autozoom *arg)
 {
 	struct tisp_autozoom zoom;
 	u32 ch = arg->channel;
@@ -489,7 +489,7 @@ static void isp_autozoom_set(const struct tuning_autozoom *arg)
 		zoom.crop_width[ch] = arg->crop_width;
 		zoom.crop_height[ch] = arg->crop_height;
 	}
-	tisp_s_autozoom_control(TISP_DEV, &zoom);
+	return tisp_s_autozoom_control(TISP_DEV, &zoom);
 }
 
 static int isp_ratio_set(u32 ratio, int (*set)(int dev, u32 ratio))
@@ -742,8 +742,7 @@ static int isp_core_ops_s_ctrl(struct isp_core_tuning_driver *tuning, const stru
 	case ISP_CTRL_AUTOZOOM:
 		if (!tisp_msca_is_ready())	/* was not checked */
 			return -1;
-		isp_autozoom_set(&arg.autozoom);
-		return 0;
+		return isp_autozoom_set(&arg.autozoom);
 	case ISP_CTRL_DRAW_BLOCK:
 		tisp_s_draw_block_attr(TISP_DEV, &arg.draw_block);
 		return 0;

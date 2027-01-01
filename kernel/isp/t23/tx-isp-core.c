@@ -639,6 +639,7 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 	struct isp_core_output_channel *chan;
 	struct tx_isp_core_device *core;
 	struct tisp_channel_attr attr;
+	int ret;
 
 	if (IS_ERR_OR_NULL(pad) || IS_ERR_OR_NULL(pad->sd))
 		return -EINVAL;
@@ -688,7 +689,19 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 	attr.fcrop_y = fmt->fcrop_top;
 	attr.fcrop_width = fmt->fcrop_width;
 	attr.fcrop_height = fmt->fcrop_height;
-	if (tisp_channel_main_attr_set(pad->index, &attr)) {
+	/* was not checked; before the ISP's first start the size of the picture is not known */
+	if (attr.fcrop_enable == 1 && tisp_msca_is_ready() &&
+	    !tisp_fcrop_is_inside(attr.fcrop_x, attr.fcrop_y, attr.fcrop_width, attr.fcrop_height))
+		return -EINVAL;
+	if (attr.fcrop_enable == 1 &&
+	    !tisp_fcrop_fits(pad->index, attr.fcrop_width, attr.fcrop_height,
+			     attr.scaler_enable ? attr.scaler_width : attr.fcrop_width,
+			     attr.scaler_enable ? attr.scaler_height : attr.fcrop_height))
+		return -EINVAL;
+	private_mutex_lock(&tisp_fcrop_mlock);
+	ret = tisp_channel_main_attr_set(pad->index, &attr);
+	private_mutex_unlock(&tisp_fcrop_mlock);
+	if (ret) {
 		ISP_ERROR("%s:%d:tiziano set channel attr is error!!!\n", __func__, __LINE__);
 		return 0;
 	}
@@ -714,6 +727,11 @@ static int ispcore_frame_channel_streamon(struct tx_isp_subdev_pad *pad)
 	if (!tisp_msca_is_ready())	/* the ISP was never started: was not checked */
 		return -EPERM;
 
+	private_mutex_lock(&tisp_fcrop_mlock);
+	if (chan->state != TX_ISP_MODULE_RUNNING && !tisp_channel_may_start(pad->index)) {
+		private_mutex_unlock(&tisp_fcrop_mlock);
+		return -EINVAL;
+	}
 	private_spin_lock_irqsave(&chan->slock, flags);
 	if (chan->state != TX_ISP_MODULE_RUNNING) {
 		tisp_channel_start(pad->index);
@@ -721,6 +739,7 @@ static int ispcore_frame_channel_streamon(struct tx_isp_subdev_pad *pad)
 		pad->state = TX_ISP_PADSTATE_STREAM;
 	}
 	private_spin_unlock_irqrestore(&chan->slock, flags);
+	private_mutex_unlock(&tisp_fcrop_mlock);
 	return 0;
 }
 
@@ -1137,6 +1156,12 @@ static void ispcore_set_clk_parent(const char *parent, const char *name)
 	}
 	if (clk_set_parent(clk, clk_get(NULL, sclk_name[i])))
 		ISP_WARNING("Failed to modify the parent clock.\n");
+}
+
+/* the rate of cgu_isp, the first of the ISP's clocks */
+u32 ispcore_clk_rate(void)
+{
+	return ispcore_sd && ispcore_sd->clk_num ? private_clk_get_rate(ispcore_sd->clks[0]) : 0;
 }
 
 static int ispcore_activate_module(struct tx_isp_subdev *sd)

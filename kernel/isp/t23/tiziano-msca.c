@@ -278,8 +278,11 @@ int tisp_msca_para_calc(int dev, u8 ch, const struct tisp_msca_channel *par)
 
 	s->slope = slope;
 	s->shift = shift;
-	s->step_w = (par->fcrop_width << 14) / par->width;
-	s->step_h = (par->fcrop_height << 14) / par->height;
+	/* a channel that was never used has no size */
+	if (par->width && par->height) {
+		s->step_w = (par->fcrop_width << 14) / par->width;
+		s->step_h = (par->fcrop_height << 14) / par->height;
+	}
 
 	return 0;
 }
@@ -301,6 +304,8 @@ void tisp_msca_curve_calc(int dev, u8 ch)
 
 	if (ch < TISP_CHANNEL_NUM) {
 		par = mscaHardPar[ch];
+		if (!par->fcrop_width || !par->fcrop_height)	/* never used */
+			return;
 		step_h = (par->height << 14) / par->fcrop_height;
 		step_w = (par->width << 14) / par->fcrop_width;
 		tisp_sin(min(step_w, MSCA_STEP_MAX), COEF_NUM - 1, msca_ch[ch].coef_w);

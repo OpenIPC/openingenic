@@ -1041,11 +1041,91 @@ int tisp_s_af_attr(int dev, struct tisp_af_attr attr)
 
 /* ----------------------------- output channels -------------------------- */
 
-int tisp_s_autozoom_control(int dev, const struct tisp_autozoom *zoom)
+/* from a check of the front crop until what was checked is set: channels may start meanwhile */
+DEFINE_MUTEX(tisp_fcrop_mlock);
+
+/* is a front crop a part of the sensor's picture? */
+bool tisp_fcrop_is_inside(u32 left, u32 top, u32 width, u32 height)
+{
+	u32 w = tisp_par_info.sensor[0].width;
+	u32 h = tisp_par_info.sensor[0].height;
+
+	if (width && height && left <= w && width <= w - left && top <= h && height <= h - top)
+		return true;
+	ISP_ERROR("fcrop %ux%u at %u,%u is empty or outside the picture\n", width, height, left, top);
+	return false;
+}
+
+/*
+ * Can the scaler make the picture of a channel, width x height, of a front crop?
+ *
+ * To enlarge, it has to give more lines than come in.  If that takes more clocks
+ * per line of the sensor than the ISP has, it stops until the next boot.  Each
+ * channel has the clocks for itself.  Measured at 11250 lines per second, the
+ * smallest height of the crop that works and the next one, which stops:
+ *
+ *	channel		200 MHz		150 MHz		100 MHz
+ *	1280x720	96, 92		126, 120	184, 176
+ *	640x360		36, 34				72, 68
+ *
+ * With 1050 clocks for the end of each line all that stop are refused, and of
+ * those that work only 184.  Up to twice nothing was seen to stop.
+ */
+#define MSCA_LINE_END	1050
+
+bool tisp_fcrop_fits(int channel, u32 fcrop_width, u32 fcrop_height, u32 width, u32 height)
+{
+	u32 clk, clocks, need;
+
+	if (!fcrop_width || !fcrop_height) {
+		ISP_ERROR("fcrop %ux%u is empty\n", fcrop_width, fcrop_height);
+		return false;
+	}
+	if (height <= fcrop_height * 2 || !line_rate.lines)
+		return true;
+	clk = ispcore_clk_rate();
+	clocks = clk / line_rate.lines;
+	/* no size is larger than 15 bits: the product fits */
+	need = min_t(u32, height, 0x7fff) * (min_t(u32, width, 0x7fff) + MSCA_LINE_END) / fcrop_height;
+	if (!clocks || need < clocks)
+		return true;
+	ISP_ERROR("fcrop %ux%u, ch%d %ux%u: needs %u of %u clocks/line: %u Hz, %u lines/s (%u/%u fps x %u)\n",
+		  fcrop_width, fcrop_height, channel, width, height, need, clocks, clk, line_rate.lines,
+		  line_rate.fps >> 16, line_rate.fps & 0xffff, line_rate.total_height);
+	return false;
+}
+
+/* since its size was set, the crop may have changed; without a crop nothing is checked */
+bool tisp_channel_may_start(int channel)
+{
+	const struct tisp_msca_channel *m = &msca[channel];
+
+	if (!m->fcrop_width || !m->fcrop_height ||
+	    (m->fcrop_width == tisp_par_info.sensor[0].width &&
+	     m->fcrop_height == tisp_par_info.sensor[0].height))
+		return true;
+	return tisp_fcrop_fits(channel, m->fcrop_width, m->fcrop_height, m->width, m->height);
+}
+
+static int tisp_autozoom_set(int dev, const struct tisp_autozoom *zoom)
 {
 	struct tisp_autozoom *own = tisp_tattr;
 	struct tisp_msca_channel *m;
 	int ch;
+
+	/* was not checked */
+	for (ch = 0; ch < TISP_CHANNEL_NUM; ch++) {
+		if (zoom->crop_enable[ch] != 1)
+			continue;
+		if (!tisp_fcrop_is_inside(zoom->crop_x[ch], zoom->crop_y[ch],
+					  zoom->crop_width[ch], zoom->crop_height[ch]))
+			return -EINVAL;
+		/* the size of the channel stays: the zoom takes another part of the picture */
+		if (mscaler.ch[ch].enable &&
+		    !tisp_fcrop_fits(ch, zoom->crop_width[ch], zoom->crop_height[ch],
+				     msca[ch].width, msca[ch].height))
+			return -EINVAL;
+	}
 
 	for (ch = 0; ch < TISP_CHANNEL_NUM; ch++) {
 		m = &msca[ch];
@@ -1076,6 +1156,16 @@ int tisp_s_autozoom_control(int dev, const struct tisp_autozoom *zoom)
 	return 0;
 }
 
+int tisp_s_autozoom_control(int dev, const struct tisp_autozoom *zoom)
+{
+	int ret;
+
+	private_mutex_lock(&tisp_fcrop_mlock);
+	ret = tisp_autozoom_set(dev, zoom);
+	private_mutex_unlock(&tisp_fcrop_mlock);
+	return ret;
+}
+
 int tisp_g_autozoom_control(int dev, struct tisp_autozoom *zoom)
 {
 	if (tisp_tattr)		/* was not checked */
@@ -1096,31 +1186,29 @@ int tisp_set_scaler_level_control(int dev)
 	return 0;
 }
 
-int tisp_s_fcrop_control(int dev, struct tisp_fcrop crop)
+static int tisp_fcrop_set(int dev, struct tisp_fcrop crop)
 {
-	u32 width = tisp_par_info.sensor[0].width;
-	u32 height = tisp_par_info.sensor[0].height;
 	int ch;
 
 	/* was not checked */
-	if (crop.enable && (crop.left > width || crop.width > width - crop.left ||
-			    crop.top > height || crop.height > height - crop.top)) {
-		ISP_ERROR("fcrop %ux%u at %u,%u is outside the picture\n",
-			  crop.width, crop.height, crop.left, crop.top);
+	if (crop.enable && !tisp_fcrop_is_inside(crop.left, crop.top, crop.width, crop.height))
 		return -EINVAL;
-	}
-	/* the scaler hangs until the next boot if it has to enlarge more than about twice */
-	for (ch = 0; crop.enable && ch < TISP_CHANNEL_NUM; ch++) {
-		if (!mscaler.ch[ch].enable)
-			continue;
-		if (msca[ch].width > crop.width * 2 || msca[ch].height > crop.height * 2) {
-			ISP_ERROR("fcrop %ux%u is too small for channel %d, %ux%u\n",
-				  crop.width, crop.height, ch, msca[ch].width, msca[ch].height);
+	for (ch = 0; crop.enable && ch < TISP_CHANNEL_NUM; ch++)
+		if (mscaler.ch[ch].enable &&
+		    !tisp_fcrop_fits(ch, crop.width, crop.height, msca[ch].width, msca[ch].height))
 			return -EINVAL;
-		}
-	}
 	tisp_msca_api_set_fcrop(dev, crop.enable, crop.top, crop.left, crop.width, crop.height);
 	return 0;
+}
+
+int tisp_s_fcrop_control(int dev, struct tisp_fcrop crop)
+{
+	int ret;
+
+	private_mutex_lock(&tisp_fcrop_mlock);
+	ret = tisp_fcrop_set(dev, crop);
+	private_mutex_unlock(&tisp_fcrop_mlock);
+	return ret;
 }
 
 void tisp_g_fcrop_control(int dev, struct tisp_fcrop *crop)

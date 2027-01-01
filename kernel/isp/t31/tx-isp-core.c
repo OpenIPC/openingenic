@@ -574,6 +574,7 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 	struct isp_core_output_channel *chan;
 	struct tx_isp_core_device *core;
 	struct tisp_channel_attr attr;
+	int ret;
 
 	if (IS_ERR_OR_NULL(pad) || IS_ERR_OR_NULL(pad->sd))
 		return -EINVAL;
@@ -612,12 +613,16 @@ static int ispcore_frame_channel_set_fmt(struct tx_isp_subdev_pad *pad, struct f
 	attr.fcrop_y = fmt->fcrop_top;
 	attr.fcrop_width = fmt->fcrop_width;
 	attr.fcrop_height = fmt->fcrop_height;
+	private_mutex_lock(&tisp_fcrop_mlock);
 	if (!tisp_channel_fits_fcrop(pad->index, &attr)) {
+		private_mutex_unlock(&tisp_fcrop_mlock);
 		ISP_ERROR("channel %d, %ux%u, is too large for the fcrop\n", pad->index,
 			  attr.scaler_width, attr.scaler_height);
 		return -EINVAL;
 	}
-	if (tisp_channel_attr_set(pad->index, &attr)) {
+	ret = tisp_channel_attr_set(pad->index, &attr);
+	private_mutex_unlock(&tisp_fcrop_mlock);
+	if (ret) {
 		ISP_ERROR("%s:%d:tiziano set channel attr is error!!!\n", __func__, __LINE__);
 		return 0;
 	}
@@ -651,6 +656,12 @@ static int ispcore_frame_channel_streamon(struct tx_isp_subdev_pad *pad)
 	if (pad->state != TX_ISP_PADSTATE_LINKED)
 		return 0;
 
+	private_mutex_lock(&tisp_fcrop_mlock);
+	if (chan->state != TX_ISP_MODULE_RUNNING && !tisp_channel_may_start(pad->index)) {
+		private_mutex_unlock(&tisp_fcrop_mlock);
+		ISP_ERROR("channel %d is too large for the fcrop\n", pad->index);
+		return -EINVAL;
+	}
 	private_spin_lock_irqsave(&chan->slock, flags);
 	if (chan->state != TX_ISP_MODULE_RUNNING) {
 		tisp_channel_start(pad->index);
@@ -658,6 +669,7 @@ static int ispcore_frame_channel_streamon(struct tx_isp_subdev_pad *pad)
 		pad->state = TX_ISP_PADSTATE_STREAM;
 	}
 	private_spin_unlock_irqrestore(&chan->slock, flags);
+	private_mutex_unlock(&tisp_fcrop_mlock);
 	return 0;
 }
 

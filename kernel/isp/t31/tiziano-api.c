@@ -1199,9 +1199,10 @@ int tisp_get_blc_attr(struct tisp_blc_attr *attr)
 
 static struct tisp_channel_attr * const channel_attr[TISP_CHANNEL_NUM] = { &ds0_attr, &ds1_attr, &ds2_attr };
 
-int tisp_s_autozoom_control(struct tisp_autozoom zoom)
+static int tisp_autozoom_set(struct tisp_autozoom zoom)
 {
 	struct tisp_channel_attr *attr;
+	u32 fcrop_width, fcrop_height, width, height;
 
 	if (zoom.channel < 0 || zoom.channel >= TISP_CHANNEL_NUM)
 		return 0;
@@ -1209,10 +1210,14 @@ int tisp_s_autozoom_control(struct tisp_autozoom zoom)
 		ISP_ERROR("Chan%d is not Enable!!!\n", zoom.channel);
 		return 0;
 	}
-	if (zoom.scaler_enable && !tisp_fcrop_fits(ds0_attr.fcrop_width, ds0_attr.fcrop_height,
-						   zoom.channel, zoom.scaler_width, zoom.scaler_height)) {
-		ISP_ERROR("zoom %ux%u is too large for fcrop %ux%u\n", zoom.scaler_width,
-			  zoom.scaler_height, ds0_attr.fcrop_width, ds0_attr.fcrop_height);
+	/* without the scaler the channel gets the size of the front crop */
+	fcrop_width = ds0_attr.fcrop_enable ? ds0_attr.fcrop_width : tispinfo.width;
+	fcrop_height = ds0_attr.fcrop_enable ? ds0_attr.fcrop_height : tispinfo.height;
+	width = zoom.scaler_enable ? zoom.scaler_width : fcrop_width;
+	height = zoom.scaler_enable ? zoom.scaler_height : fcrop_height;
+	if (!tisp_fcrop_fits(fcrop_width, fcrop_height, zoom.channel, width, height)) {
+		ISP_ERROR("zoom %ux%u is too large for fcrop %ux%u\n", width, height,
+			  fcrop_width, fcrop_height);
 		return -EINVAL;
 	}
 	attr = channel_attr[zoom.channel];
@@ -1228,6 +1233,16 @@ int tisp_s_autozoom_control(struct tisp_autozoom zoom)
 	msca_ch_en |= MSCA_UPDATE;
 	system_reg_write(ISP_MSCA_CH_EN, msca_ch_en);
 	return 0;
+}
+
+int tisp_s_autozoom_control(struct tisp_autozoom zoom)
+{
+	int ret;
+
+	private_mutex_lock(&tisp_fcrop_mlock);
+	ret = tisp_autozoom_set(zoom);
+	private_mutex_unlock(&tisp_fcrop_mlock);
+	return ret;
 }
 
 void tisp_g_autozoom_control(struct tisp_autozoom *zoom)
@@ -1289,7 +1304,7 @@ int tisp_s_scaler_level_control(u8 channel, int method, u8 level)
 	return 0;
 }
 
-int tisp_s_fcrop_control(struct tisp_fcrop crop)
+static int tisp_fcrop_set(struct tisp_fcrop crop)
 {
 	int ch;
 
@@ -1330,6 +1345,16 @@ int tisp_s_fcrop_control(struct tisp_fcrop crop)
 	msca_ch_en |= MSCA_UPDATE;
 	system_reg_write(ISP_MSCA_CH_EN, msca_ch_en);
 	return 0;
+}
+
+int tisp_s_fcrop_control(struct tisp_fcrop crop)
+{
+	int ret;
+
+	private_mutex_lock(&tisp_fcrop_mlock);
+	ret = tisp_fcrop_set(crop);
+	private_mutex_unlock(&tisp_fcrop_mlock);
+	return ret;
 }
 
 void tisp_g_fcrop_control(struct tisp_fcrop *crop)
