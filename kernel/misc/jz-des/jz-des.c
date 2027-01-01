@@ -75,6 +75,10 @@ static int des_release(struct inode *inode, struct file *filp)
 {
 	struct des_operation *des = miscdev_to_desops(filp->private_data);
 
+	/* the next one must not read this one's key */
+	mutex_lock(&des->lock);
+	memset(&des->para, 0, sizeof(des->para));
+	mutex_unlock(&des->lock);
 	clear_bit(0, &des->opened);
 	return 0;
 }
@@ -301,6 +305,7 @@ static int des_dma_prepare(struct des_operation *des)
 {
 	struct dma_slave_config config;
 	dma_cap_mask_t mask;
+	int ret;
 
 	dma_cap_zero(mask);
 	dma_cap_set(DMA_SLAVE, mask);
@@ -324,14 +329,24 @@ static int des_dma_prepare(struct des_operation *des)
 
 	config.direction = DMA_MEM_TO_DEV;
 	config.dst_addr = (dma_addr_t)(DES_IOBASE + DESDIN);
-	dmaengine_slave_config(des->dma_chan_tx, &config);
+	ret = dmaengine_slave_config(des->dma_chan_tx, &config);
+	if (ret)
+		goto failed;
 
 	config.direction = DMA_DEV_TO_MEM;
 	config.dst_addr = 0;
 	config.src_addr = (dma_addr_t)(DES_IOBASE + DESDOUT);
-	dmaengine_slave_config(des->dma_chan_rx, &config);
+	ret = dmaengine_slave_config(des->dma_chan_rx, &config);
+	if (ret)
+		goto failed;
 
 	return 0;
+
+failed:
+	printk("des: DMA configuration failed!\n");
+	dma_release_channel(des->dma_chan_tx);
+	dma_release_channel(des->dma_chan_rx);
+	return ret;
 }
 
 static void des_dma_release(struct des_operation *des)
@@ -454,6 +469,7 @@ static struct platform_driver jz_des_driver = {
 	.driver = {
 		.name = "jz-des",
 		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 
@@ -485,6 +501,10 @@ static int __init jz_des_mod_init(void)
 		return ret;
 	}
 	ret = platform_driver_register(&jz_des_driver);
+	if (!ret && !jz_des_device.dev.driver) {	/* the probe failed and has said why */
+		platform_driver_unregister(&jz_des_driver);
+		ret = -ENODEV;
+	}
 	if (ret)
 		platform_device_unregister(&jz_des_device);
 	return ret;

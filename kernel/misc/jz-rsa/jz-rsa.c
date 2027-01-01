@@ -325,6 +325,7 @@ static struct platform_driver jz_rsa_driver = {
 	.driver = {
 		.name = "jz-rsa",
 		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 
@@ -356,6 +357,10 @@ static int __init jz_rsa_mod_init(void)
 		return ret;
 	}
 	ret = platform_driver_register(&jz_rsa_driver);
+	if (!ret && !jz_rsa_device.dev.driver) {	/* the probe failed and has said why */
+		platform_driver_unregister(&jz_rsa_driver);
+		ret = -ENODEV;
+	}
 	if (ret)
 		platform_device_unregister(&jz_rsa_device);
 	return ret;

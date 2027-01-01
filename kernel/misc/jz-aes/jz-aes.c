@@ -63,6 +63,12 @@ static int aes_release(struct inode *inode, struct file *file)
 {
 	struct aes_operation *aes = miscdev_to_aesops(file->private_data);
 
+	/* the next one must not read this one's key, nor go on with its setup */
+	mutex_lock(&aes->lock);
+	memset(&aes->para, 0, sizeof(aes->para));
+	aes->para.status = JZ_AES_STATUS_DONE;
+	aes->ready = false;
+	mutex_unlock(&aes->lock);
 	clear_bit(0, &aes->opened);
 	return 0;
 }
@@ -72,7 +78,10 @@ static int aes_wait(struct aes_operation *aes, struct completion *comp, const ch
 	if (wait_for_completion_timeout(comp, AES_TIMEOUT))
 		return 0;
 	printk("aes: %s timeout!\n", what);
+	aes_reg_write(aes, AES_ASINTM, 0);
 	aes_reg_write(aes, AES_ASCR, 0);
+	synchronize_irq(aes->irq);	/* it must not end the next wait */
+	aes->ready = false;
 	return -ETIMEDOUT;
 }
 
@@ -199,10 +208,15 @@ static long aes_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			break;
 		}
 #ifdef CONFIG_SOC_T41
-		if (cmd == IOCTL_AES_INIT)
+		if (cmd == IOCTL_AES_INIT) {
+			aes->ready = false;
 			ret = aes_init_engine(aes);
-		else
+			aes->ready = !ret;
+		} else if (!aes->ready) {	/* was not checked: no key in the engine */
+			ret = -EINVAL;
+		} else {
 			ret = aes_process(aes, 0);
+		}
 #else
 		ret = aes_process(aes, cmd == IOCTL_AES_START_DE_PROCESSING);
 #endif
@@ -371,6 +385,7 @@ static struct platform_driver jz_aes_driver = {
 	.driver	= {
 		.name	= "jz-aes",
 		.owner	= THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 
@@ -407,6 +422,10 @@ static int __init jz_aes_mod_init(void)
 		return ret;
 	}
 	ret = platform_driver_register(&jz_aes_driver);
+	if (!ret && !jz_aes_device.dev.driver) {	/* the probe failed and has said why */
+		platform_driver_unregister(&jz_aes_driver);
+		ret = -ENODEV;
+	}
 	if (ret)
 		platform_device_unregister(&jz_aes_device);
 	return ret;

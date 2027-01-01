@@ -126,6 +126,8 @@ static int dtrng_irqmode_random(dtrng_operation_t *dtrng)
 
 	if (!wait_for_completion_timeout(&dtrng->dtrng_complete, DTRNG_TIMEOUT)) {
 		dtrng_bit_set(dtrng, 0x0, 11);
+		synchronize_irq(dtrng->irq);
+		dtrng_bit_clr(dtrng, 0x0, 0);//disable dtrng
 		return -ETIMEDOUT;
 	}
 	ret = dtrng_read_number(dtrng);
@@ -217,23 +219,28 @@ static ssize_t dtrng_proc_write(struct file *filp, const char __user * buff, siz
 		if (*p == ' ')
 			p++;
 	}
+	mutex_unlock(&dtrng_g->lock);
 
 	for (i = 0; i < control[1] && control[0] <= 1 && !ret; i++) {
 		if (signal_pending(current)) {
 			ret = -EINTR;
 			break;
 		}
+		/* not for the whole loop: others want numbers, too */
+		mutex_lock(&dtrng_g->lock);
 		dtrng_g->random[0] = control[2];
 		ret = control[0] ? dtrng_cpu_get_random(dtrng_g) : dtrng_irqmode_random(dtrng_g);
 		if (!ret)
 			printk("random:	0x%08x\n", dtrng_g->random[0]);
+		mutex_unlock(&dtrng_g->lock);
 	}
 	if (control[0] == 1) {
+		mutex_lock(&dtrng_g->lock);
 		dtrng_bit_set(dtrng_g, 0x0, 12);//clear interrupt
 		dtrng_bit_clr(dtrng_g, 0x0, 12);//dtrng normal work
 		dtrng_bit_clr(dtrng_g, 0x0, 0);//diable dirng
+		mutex_unlock(&dtrng_g->lock);
 	}
-	mutex_unlock(&dtrng_g->lock);
 	return ret ? ret : len;
 }
 
@@ -254,6 +261,7 @@ static int jz_dtrng_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "alloc dtrng mem_region failed!\n");
 		return -ENOMEM;
 	}
+	dtrng_ope->dev = &pdev->dev;
 	dtrng_g = dtrng_ope;
 	mutex_init(&dtrng_ope->lock);
 	init_completion(&dtrng_ope->dtrng_complete);
@@ -343,7 +351,6 @@ static int jz_dtrng_probe(struct platform_device *pdev)
 	dtrng_ope->dtrng_dev.minor = MISC_DYNAMIC_MINOR;
 	dtrng_ope->dtrng_dev.fops = &dtrng_fops;
 	dtrng_ope->dtrng_dev.name = "dtrng";
-	dtrng_ope->dev = &pdev->dev;
 
 	ret = misc_register(&dtrng_ope->dtrng_dev);
 	if(ret) {
@@ -441,6 +448,7 @@ static struct platform_driver jz_dtrng_driver = {
 	.driver	= {
 		.name	= "jz-dtrng",
 		.owner	= THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 
@@ -453,7 +461,14 @@ static int __init jz_dtrng_mod_init(void)
 		printk("Failed to insmod dtrng device!!!\n");
 		return ret;
 	}
-	return platform_driver_register(&jz_dtrng_driver);
+	ret = platform_driver_register(&jz_dtrng_driver);
+	if (!ret && !jz_dtrng_device.dev.driver) {	/* the probe failed and has said why */
+		platform_driver_unregister(&jz_dtrng_driver);
+		ret = -ENODEV;
+	}
+	if (ret)
+		platform_device_unregister(&jz_dtrng_device);
+	return ret;
 }
 
 static void __exit jz_dtrng_mod_exit(void)

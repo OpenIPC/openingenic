@@ -131,7 +131,8 @@ static int hash_digest_execute(struct hash_operation *hash, unsigned int cmd)
 	unsigned int digest[HASH_MAX_WORDS];
 	int ret;
 
-	if (para->plaintext_len % block) {
+	/* also an empty message has one block, that of the padding */
+	if (!para->plaintext_len || para->plaintext_len % block) {
 		printk("The plain text must be 512bit or 1024bit aligned!\n");
 		return -EINVAL;
 	}
@@ -158,6 +159,7 @@ static int hash_digest_execute(struct hash_operation *hash, unsigned int cmd)
 			printk("hash: timeout!\n");
 			hash_reg_write(hash, HASH_HSINTM, 0);
 			hash_reg_write(hash, HASH_HSCR, 0);
+			synchronize_irq(hash->irq);	/* it must not end the next wait */
 			return ret;
 		}
 		offset += len;
@@ -337,6 +339,7 @@ static struct platform_driver jz_hash_driver = {
 	.driver = {
 		.name = "jz-hash",
 		.owner = THIS_MODULE,
+		.suppress_bind_attrs = true,	/* an open file must not lose its device */
 	},
 };
 
@@ -373,6 +376,10 @@ static int __init jz_hash_mod_init(void)
 		return ret;
 	}
 	ret = platform_driver_register(&jz_hash_driver);
+	if (!ret && !jz_hash_device.dev.driver) {	/* the probe failed and has said why */
+		platform_driver_unregister(&jz_hash_driver);
+		ret = -ENODEV;
+	}
 	if (ret)
 		platform_device_unregister(&jz_hash_device);
 	return ret;

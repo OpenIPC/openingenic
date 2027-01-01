@@ -58,6 +58,7 @@ struct aes_operation {
 	unsigned long opened;
 	struct mutex lock;
 	struct aes_para para;
+	bool ready;			/* T41: IOCTL_AES_INIT was done */
 	dma_addr_t src_addr_p;
 	unsigned char *src_addr_v;
 	dma_addr_t dst_addr_p;
