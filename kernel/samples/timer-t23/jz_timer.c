@@ -16,6 +16,10 @@
 #include <linux/gpio.h>
 #include <soc/gpio.h>
 #include <linux/mfd/jz_tcu.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc_tcu.h"
+#endif
 
 #define CON_GPIO GPIO_PB(17)
 #define DEFAULT_TIME 100 // 100ms
@@ -146,7 +150,7 @@ static int timer_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to get mfd cell\n");
 		goto error_free;
 	}
-	tdev->tcu = tdev->cell->platform_data;
+	tdev->tcu = (void *)tdev->cell->platform_data;
 
 	ret = gpio_request(CON_GPIO, "timer_irq");
 	if (ret) {

@@ -5,8 +5,8 @@ OUT := $(MODULE_NAME)
 
 DIR := samples/eeprom_at24
 
-SRCS := \
-  $(DIR)/at24.c
+# a new kernel has a driver for it: the module only brings the device
+SRCS := $(if $(filter 3 4,$(VERSION)),$(DIR)/at24.c,$(DIR)/at24_device.c)
 
 OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
 

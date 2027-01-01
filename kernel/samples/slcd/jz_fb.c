@@ -33,6 +33,75 @@
 #include "include/jzfb.h"
 #include "jz_fb.h"
 #include "regs.h"
+#include <linux/version.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define FBINFO_DEFAULT 0
+#define JZFB_READ_WRITE .fb_read = jzfb_read, .fb_write = jzfb_write,
+
+static inline void jzfb_vma_io(struct vm_area_struct *vma)
+{
+	vm_flags_set(vma, VM_IO);
+}
+
+static inline void jzfb_ref(struct fb_info *fb)
+{
+	refcount_inc(&fb->count);
+}
+
+static inline bool jzfb_unref(struct fb_info *fb)
+{
+	return refcount_dec_and_test(&fb->count);
+}
+
+static inline int jzfb_unregister(struct fb_info *fb)
+{
+	unregister_framebuffer(fb);
+	return 0;
+}
+
+static inline int jzfb_lock_info(struct fb_info *fb)
+{
+	lock_fb_info(fb);
+	return 1;
+}
+#define lock_fb_info jzfb_lock_info
+
+/* the kernel did these two by itself before */
+static ssize_t jzfb_read(struct fb_info *fb, char __user *buf, size_t count, loff_t *pos)
+{
+	return simple_read_from_buffer(buf, count, pos, (void __force *)fb->screen_base, fb->fix.smem_len);
+}
+
+static ssize_t jzfb_write(struct fb_info *fb, const char __user *buf, size_t count, loff_t *pos)
+{
+	if (count && *pos >= fb->fix.smem_len)
+		return -ENOSPC;
+	return simple_write_to_buffer((void __force *)fb->screen_base, fb->fix.smem_len, pos, buf, count);
+}
+#else
+#define JZFB_READ_WRITE
+
+static inline void jzfb_vma_io(struct vm_area_struct *vma)
+{
+	vma->vm_flags |= VM_IO;
+}
+
+static inline void jzfb_ref(struct fb_info *fb)
+{
+	atomic_inc(&fb->count);
+}
+
+static inline bool jzfb_unref(struct fb_info *fb)
+{
+	return atomic_dec_and_test(&fb->count);
+}
+
+static inline int jzfb_unregister(struct fb_info *fb)
+{
+	return unregister_framebuffer(fb);
+}
+#endif
 
 /* #define CONFIG_SLCDC_USE_TE */
 
@@ -742,7 +811,7 @@ static int jzfb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 		return -EINVAL;
 
 	vma->vm_pgoff += info->fix.smem_start >> PAGE_SHIFT;
-	vma->vm_flags |= VM_IO;
+	jzfb_vma_io(vma);
 
 	pgprot_val(vma->vm_page_prot) &= ~_CACHE_MASK;
 	/* Write-Acceleration */
@@ -820,6 +889,7 @@ static void jzfb_destroy(struct fb_info *info)
 
 static struct fb_ops jzfb_ops = {
 	.owner = THIS_MODULE,
+	JZFB_READ_WRITE
 	.fb_check_var = jzfb_check_var,
 	.fb_set_par = jzfb_set_par,
 	.fb_setcolreg = jzfb_setcolreg,
@@ -1489,12 +1559,12 @@ static int jzfb_remove(struct platform_device *pdev)
 	int ret;
 
 	/* unregister_framebuffer() drops a reference; keep fb until the end */
-	atomic_inc(&fb->count);
-	ret = unregister_framebuffer(fb);
+	jzfb_ref(fb);
+	ret = jzfb_unregister(fb);
 	if (ret) {
 		/* a console still uses it, so everything has to stay */
 		dev_err(&pdev->dev, "the frame buffer is in use\n");
-		atomic_dec(&fb->count);
+		jzfb_unref(fb);
 		return ret;
 	}
 
@@ -1511,7 +1581,7 @@ static int jzfb_remove(struct platform_device *pdev)
 	platform_set_drvdata(pdev, NULL);
 
 	/* whoever still has /dev/fb open or mapped keeps the memory */
-	if (atomic_dec_and_test(&fb->count))
+	if (jzfb_unref(fb))
 		jzfb_destroy(fb);
 
 	return 0;

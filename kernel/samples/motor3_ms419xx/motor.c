@@ -27,6 +27,10 @@
 #include "motor.h"
 #include "ms419xx_spi_dev.h"
 
+#ifndef fallthrough
+#define fallthrough do {} while (0)	/* fall through */
+#endif
+
 #define JZ_MOTOR_DRIVER_VERSION "H20181015a"
 
 static unsigned int hmaxstep = 967;
@@ -133,7 +137,7 @@ static irqreturn_t jz_timer_interrupt(int irq, void *dev_id)
 		break;
 	case REGISTER_UPDATE:
 		mdev->reg_state = REGISTER_NOCHANGE;
-		/* fall through */
+		fallthrough;
 	case REGISTER_NOCHANGE:
 		if (motors[HORIZONTAL_MOTOR].move_dir == MOTOR_MOVE_STOP && motors[VERTICAL_MOTOR].move_dir == MOTOR_MOVE_STOP) {
 			mdev->vdfz_valid = 0;

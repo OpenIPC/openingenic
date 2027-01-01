@@ -37,11 +37,20 @@
 #include <linux/delay.h>
 #include <jz_proc.h>
 #include <soc/base.h>
+#include <dt-bindings/interrupt-controller/mips-irq.h>
 #include <dt-bindings/interrupt-controller/t41-irq.h>
 #include "bus_monitor.h"
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../../compat/misc.h"
+#endif
 
 /* the first 8 interrupts are the processor's own */
-#define MONITOR_IRQ	(IRQ_MON + 8)
+#ifndef fallthrough
+#define fallthrough do {} while (0)	/* fall through */
+#endif
+
+#define MONITOR_IRQ	(IRQ_INTC_BASE + IRQ_MON)
 
 #define MONITOR_AXI_IDS	14	/* MONITOR_LCDC ... MONITOR_CPU, the rest are AHB masters */
 
@@ -220,7 +229,7 @@ static int dump_chx_all_reg_value(struct jz_monitor *monitor, const struct monit
 	case MONITOR_ID_ADDR:
 		dev_info(monitor->dev, "ARID_AWID_NUM(%u) = 0x%x\n", monitor->chn,
 			 reg_read(monitor, MONITOR_CHKADDR_FUN_MODE(monitor->chn)));
-		/* fall through */
+		fallthrough;
 	case MONITOR_CHK_ADDR:
 		dump_chk_addr(monitor);
 		break;
@@ -353,7 +362,7 @@ static int monitor_check_param(const struct monitor_param *ip)
 			return ip->monitor_fun_mode < 2 ? 0 : -EINVAL;
 		if (ip->monitor_fun_mode > 5)
 			return -EINVAL;
-		/* fall through */
+		fallthrough;
 	case MONITOR_ID_ADDR:
 	case MONITOR_VALM:
 		return ip->monitor_id < MONITOR_AXI_IDS ? 0 : -EINVAL;
