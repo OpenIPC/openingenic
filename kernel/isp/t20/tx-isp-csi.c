@@ -396,6 +396,7 @@ static long isp_csi_ops_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *ar
 	}
 	return ret;
 }
+#if !TX_ISP_NEW_V4L2
 static int csi_g_ctrl(struct v4l2_subdev *sd, struct v4l2_control *ctrl)
 {
 	printk("functiong:%s, line:%d\n", __func__, __LINE__);
@@ -409,6 +410,7 @@ static int csi_s_ctrl(struct v4l2_subdev *sd, struct v4l2_control *ctrl)
 	printk("functiong:%s, line:%d\n", __func__, __LINE__);
 	return 0;
 }
+#endif
 
 static int csi_init(struct v4l2_subdev *sd, u32 val)
 {
@@ -444,8 +446,10 @@ static const struct v4l2_subdev_internal_ops csi_internal_ops = {
 
 static const struct v4l2_subdev_core_ops csi_core_ops = {
 //	.g_chip_ident = csi_g_chip_ident,
+#if !TX_ISP_NEW_V4L2
 	.g_ctrl = csi_g_ctrl,
 	.s_ctrl = csi_s_ctrl,
+#endif
 //	.queryctrl = csi_queryctrl,
 //	.reset = csi_reset,
 	.init = csi_init,
@@ -526,7 +530,7 @@ int register_tx_isp_csi_device(struct platform_device *pdev, struct v4l2_device 
 
 	me->ops = &csi_media_ops;
 //	me->parent = v4l2_dev->mdev;
-	ret = media_entity_init(me, TX_ISP_PADS_NUM, pads, 0);
+	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads);
 	if (ret < 0){
 		v4l2_err(v4l2_dev, "Failed to init media entity!\n");
 		ret = -ISP_ERROR;

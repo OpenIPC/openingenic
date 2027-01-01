@@ -8,6 +8,7 @@
  * warranty of any kind, whether express or implied.
  */
 
+#include <linux/version.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>
 #include <linux/kernel.h>
@@ -202,9 +203,16 @@ static struct resource tx_isp_ldc_resource[] = {
 	},
 };
 
+/* the gate of this bus has a name of its own in the newer kernel */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define AHB1_GATE "ahb1_gate"
+#else
+#define AHB1_GATE "ahb1"
+#endif
+
 static struct tx_isp_device_clk isp_ldc_clk_info[] = {
 	{"ldc", DUMMY_CLOCK_RATE},
-	{"ahb1", DUMMY_CLOCK_RATE},
+	{AHB1_GATE, DUMMY_CLOCK_RATE},
 };
 
 struct tx_isp_pad_descriptor tx_isp_ldc_pads[] = {

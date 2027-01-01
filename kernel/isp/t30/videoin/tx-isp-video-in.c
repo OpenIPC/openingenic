@@ -11,6 +11,14 @@
 #include <linux/delay.h>
 
 #include "tx-isp-video-in.h"
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define isp_i2c_driver(client)	(client)->dev.driver
+#define isp_i2c_owner(client)	(client)->dev.driver->owner
+#else
+#define isp_i2c_driver(client)	(client)->driver
+#define isp_i2c_owner(client)	(client)->driver->driver.owner
+#endif
 /*
  * Sensor subdevice helper functions
  */
@@ -40,16 +48,16 @@ struct tx_isp_subdev *isp_i2c_new_subdev_board(struct i2c_adapter *adapter, stru
 	   loaded. This delay-load mechanism doesn't work if other drivers
 	   want to use the i2c device, so explicitly loading the module
 	   is the best alternative. */
-	if (client == NULL || client->driver == NULL)
+	if (client == NULL || isp_i2c_driver(client) == NULL)
 		goto error;
 
 	/* Lock the module so we can safely get the tx_isp_subdev pointer */
-	if (!private_try_module_get(client->driver->driver.owner))
+	if (!private_try_module_get(isp_i2c_owner(client)))
 		goto error;
 	sd = private_i2c_get_clientdata(client);
 
 	/* Decrease the module use count to match the first try_module_get. */
-	private_module_put(client->driver->driver.owner);
+	private_module_put(isp_i2c_owner(client));
 
 error:
 	/* If we have a client but no subdev, then something went wrong and

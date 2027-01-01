@@ -1,5 +1,6 @@
 #ifndef __TX_ISP_COMMON_H__
 #define __TX_ISP_COMMON_H__
+#include <linux/version.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>
 #include <linux/errno.h>
@@ -369,6 +370,8 @@ struct tx_isp_media_pipeline {
 
 #define to_tx_isp_pipeline(_ep) container_of(_ep, struct tx_isp_pipeline, ep)
 
+struct v4l2_dbg_chip_ident;
+
 struct tx_isp_sensor{
 	struct v4l2_subdev sd;
 	int index;
@@ -379,7 +382,20 @@ struct tx_isp_sensor{
 	struct tx_isp_video_in video;
 	struct clk *mclk;
 	void *priv;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+	/* what the kernel sees of the sensor's operations, see tx-isp-sensor-ops.h */
+	int (*g_chip_ident)(struct v4l2_subdev *sd, struct v4l2_dbg_chip_ident *chip);
+	struct v4l2_subdev_core_ops core_ops;
+	struct v4l2_subdev_video_ops video_ops;
+	struct v4l2_subdev_ops ops;
+#endif
 };
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#define tx_isp_sensor_ident(sd)	container_of(sd, struct tx_isp_sensor, sd)->g_chip_ident(sd, NULL)
+#else
+#define tx_isp_sensor_ident(sd)	v4l2_subdev_call(sd, core, g_chip_ident, NULL)
+#endif
 
 #define tx_isp_readl(base, reg)		__raw_readl((base) + (reg))
 #define tx_isp_writel(base, reg, value)		__raw_writel((value), ((base) + (reg)))

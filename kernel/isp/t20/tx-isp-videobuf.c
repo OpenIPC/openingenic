@@ -5,13 +5,14 @@
 #include <media/videobuf2-memops.h>
 #include "tx-isp-debug.h"
 #include "tx-isp-videobuf.h"
+#include "tx-isp-frame-channel.h"
 
 static void frame_channel_vb2_put(void *buf_priv)
 {
 	struct vb2_dc_buf *buf = buf_priv;
 	struct vb2_dc_conf *conf = buf->conf;
 
-	if (atomic_dec_and_test(&buf->refcount)) {
+	if (tx_isp_ref_put(&buf->refcount)) {
 		mutex_lock(&conf->mlock);
 		conf->mmap.used -= PAGE_ALIGN(buf->size);
 		mutex_unlock(&conf->mlock);
@@ -53,7 +54,7 @@ static void *frame_channel_vb2_alloc(void *alloc_ctx, unsigned long size, gfp_t 
 	buf->handler.put = frame_channel_vb2_put;
 	buf->handler.arg = buf;
 
-	atomic_inc(&buf->refcount);
+	tx_isp_ref_init(&buf->refcount);
 
 	return buf;
 }
@@ -78,7 +79,7 @@ static unsigned int frame_channel_vb2_num_users(void *buf_priv)
 {
 	struct vb2_dc_buf *buf = buf_priv;
 
-	return atomic_read(&buf->refcount);
+	return tx_isp_ref_read(&buf->refcount);
 }
 
 static int frame_channel_vb2_mmap(void *buf_priv, struct vm_area_struct *vma)
@@ -115,7 +116,7 @@ static int frame_channel_vb2_mmap(void *buf_priv, struct vm_area_struct *vma)
 		return ret;
 	}
 #endif
-	vma->vm_flags		|= VM_DONTEXPAND | VM_DONTDUMP;
+	vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
 	vma->vm_private_data	= &buf->handler;
 	vma->vm_ops		= &vb2_common_vm_ops;
 
@@ -183,6 +184,42 @@ static void frame_channel_vb2_put_userptr(void *mem_priv)
 	kfree(buf);
 }
 
+#if TX_ISP_NEW_V4L2
+/* the new videobuf2 gives the buffer, and a device in place of the driver's own structure */
+static void *frame_channel_vb2_alloc_new(struct vb2_buffer *vb, struct device *dev, unsigned long size)
+{
+	frame_chan_vdev_t *vdev = vb2_get_drv_priv(vb->vb2_queue);
+
+	return frame_channel_vb2_alloc(vdev->vbm, size, GFP_KERNEL);
+}
+
+static void *frame_channel_vb2_cookie_new(struct vb2_buffer *vb, void *buf_priv)
+{
+	return frame_channel_vb2_cookie(buf_priv);
+}
+
+static void *frame_channel_vb2_vaddr_new(struct vb2_buffer *vb, void *buf_priv)
+{
+	return frame_channel_vb2_vaddr(buf_priv);
+}
+
+static void *frame_channel_vb2_get_userptr_new(struct vb2_buffer *vb, struct device *dev, unsigned long vaddr,
+					unsigned long size)
+{
+	return frame_channel_vb2_get_userptr(NULL, vaddr, size, 1);
+}
+
+const struct vb2_mem_ops frame_channel_vb2_memops = {
+	.alloc		= frame_channel_vb2_alloc_new,
+	.put		= frame_channel_vb2_put,
+	.cookie		= frame_channel_vb2_cookie_new,
+	.vaddr		= frame_channel_vb2_vaddr_new,
+	.mmap		= frame_channel_vb2_mmap,
+	.get_userptr	= frame_channel_vb2_get_userptr_new,
+	.put_userptr	= frame_channel_vb2_put_userptr,
+	.num_users	= frame_channel_vb2_num_users,
+};
+#else
 const struct vb2_mem_ops frame_channel_vb2_memops = {
 	.alloc		= frame_channel_vb2_alloc,
 	.put		= frame_channel_vb2_put,
@@ -193,6 +230,7 @@ const struct vb2_mem_ops frame_channel_vb2_memops = {
 	.put_userptr	= frame_channel_vb2_put_userptr,
 	.num_users	= frame_channel_vb2_num_users,
 };
+#endif
 
 #ifdef	CONFIG_ISP_MODULE_USE_MMAP
 static int frame_buffer_mmap_init(struct vb2_mmap_conf *mmap, struct device *dev)

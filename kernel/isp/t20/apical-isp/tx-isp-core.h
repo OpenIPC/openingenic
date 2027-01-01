@@ -1,6 +1,9 @@
 #ifndef __TX_ISP_CORE_H__
 #define __TX_ISP_CORE_H__
 
+/* see tx-isp-sensor-ops.h */
+#define TX_ISP_DRIVER
+
 #include <linux/kthread.h>
 #include <linux/sched.h>
 #include <linux/proc_fs.h>

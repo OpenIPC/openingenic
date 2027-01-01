@@ -3,7 +3,13 @@ OUT := $(MODULE_NAME)
 
 DIR=isp/$(SOC)
 
+# the devices are in the vendor kernel, but not in a new one
+ifneq ($(filter-out 2 3 4,$(VERSION)),)
+TX_ISP_PLATFORM := $(DIR)/tx-isp-platform.o
+endif
+
 SRCS := \
+    $(TX_ISP_PLATFORM) \
     $(DIR)/tx-isp-vic.o \
     $(DIR)/tx-isp-videobuf.o \
     $(DIR)/tx-isp-video-in.o \
