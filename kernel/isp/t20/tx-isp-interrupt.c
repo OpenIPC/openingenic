@@ -1,6 +1,7 @@
 #include <tx-isp-common.h>
 #include "tx-isp-interrupt.h"
 #include "../../compat/isp-clk.h"
+#include "../../compat/isp-irq.h"
 
 static unsigned int refcnt = 0;
 static void tx_isp_enable_irq(struct tx_isp_irq_device *irq_dev, int enable)
@@ -135,7 +136,7 @@ int tx_isp_request_irq(struct platform_device *pdev, tx_isp_device_t *ispdev)
 //	tx_isp_mask_irq(irqdev, TX_ISP_TOP_IRQ_ALL);
 //	ispdev->irq_dev = irqdev;
 
-	ret = request_threaded_irq(irq, isp_irq_handle, isp_irq_thread_handle, IRQF_ONESHOT, "isp", ispdev);
+	ret = request_threaded_irq(irq, isp_irq_handle, isp_irq_thread_handle, IRQF_ONESHOT | ISP_IRQF_OFF, "isp", ispdev);
 	if(ret){
 		v4l2_err(v4l2_dev, "%s[%d] Failed to request irq(%d).\n", __func__,__LINE__, irq);
 		ret = -EINTR;
@@ -148,7 +149,7 @@ int tx_isp_request_irq(struct platform_device *pdev, tx_isp_device_t *ispdev)
 	irqdev->disable_irq = tx_isp_disable_irq;
 	irqdev->mask_irq = tx_isp_mask_irq;
 	irqdev->unmask_irq = tx_isp_unmask_irq;
-	irqdev->state = 1;
+	irqdev->state = !ISP_IRQF_OFF;
 	ispdev->irq_dev = irqdev;
 	clk = isp_clk_hold("isp");
 	tx_isp_disable_irq(irqdev, TX_ISP_TOP_IRQ_ALL);
