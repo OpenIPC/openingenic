@@ -454,6 +454,8 @@ static int init_dmic_pipe(struct dsp_pipe *dp,struct device *dev)
 	memset(dp->fragments, 0, sizeof(struct dsp_data_fragment)*cached_fragments);
 
 	dp->reservesize = PAGE_ALIGN(SND_DSP_DMA_BUFFER_SIZE) * 2;
+	if (AUDIO_NEW_KERNEL)	/* used here already */
+		spin_lock_init(&dp->pipe_lock);
 	ret = snd_reuqest_dma(dp, dev);
 	if (ret) {
 		snd_error_print("failed to alloc dma channel\n");
@@ -544,6 +546,8 @@ static int init_pipe(struct dsp_pipe *dp,struct device *dev,enum dma_data_direct
 #if (!defined(CONFIG_SOC_T21) && !defined(CONFIG_SOC_T31) && !defined(CONFIG_SOC_C100))
 	dp->reservesize = PAGE_ALIGN(SND_DSP_DMA_BUFFER_SIZE);
 #endif
+	if (AUDIO_NEW_KERNEL)	/* used here already */
+		spin_lock_init(&dp->pipe_lock);
 	ret = snd_reuqest_dma(dp, dev);
 	if (ret) {
 		snd_error_print("failed to alloc dma channel\n");

@@ -474,6 +474,8 @@ static int ingenic_dmic_platform_probe(struct platform_device *pdev)
 		goto err_dmic_alloc_pipe;
 	}
 
+	if (AUDIO_NEW_KERNEL)	/* remove uses it */
+		spin_lock_init(&dmic->pipe_lock);
 	dmic_pipe->priv = dmic;
 	dmic->pipe = dmic_pipe;
 	dmic->dev = &pdev->dev;
