@@ -7,6 +7,9 @@
 #include <linux/spinlock.h>
 #include <linux/slab.h>
 #include <linux/clk.h>
+#include <linux/version.h>
+#include <linux/mm.h>
+#include <linux/io.h>
 
 #include "avpu_ioctl.h"
 #include "avpu_alloc.h"
@@ -34,6 +37,17 @@
 
 #define avpu_err(format, ...) \
 	dev_err(codec->device, format, ## __VA_ARGS__)
+
+/* what differs between the kernels and is not in compat/compat.h */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+#define avpu_vma_set_flags(vma, flags) ((vma)->vm_flags |= (flags))
+#define avpu_user_cache_sync(addr, len, dir) (dma_cache_sync(NULL, (void *)(addr), len, dir), 0)
+#else
+#include <linux/ingenic-camera.h>
+#define avpu_vma_set_flags(vma, flags) vm_flags_set(vma, flags)
+#define avpu_user_cache_sync ingenic_user_cache_sync
+#define devm_ioremap_nocache devm_ioremap
+#endif
 
 struct avpu_codec_desc;
 struct dma_buf_info {
