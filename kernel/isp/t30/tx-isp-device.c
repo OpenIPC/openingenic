@@ -1456,4 +1456,3 @@ module_exit(tx_isp_exit);
 MODULE_AUTHOR("Ingenic xhshen");
 MODULE_DESCRIPTION("tx isp driver");
 MODULE_LICENSE("GPL");
-/*MODULE_LICENSE("Proprietary");*/
