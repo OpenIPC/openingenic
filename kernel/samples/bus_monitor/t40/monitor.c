@@ -35,11 +35,16 @@
 #include <linux/delay.h>
 #include <linux/completion.h>
 #include <soc/base.h>
+#include <dt-bindings/interrupt-controller/mips-irq.h>
 #include <dt-bindings/interrupt-controller/t40-irq.h>
 #include "bus_monitor.h"
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../../compat/misc.h"
+#endif
 
 /* the first 8 interrupts are the processor's own */
-#define MONITOR_IRQ		(IRQ_MON + 8)
+#define MONITOR_IRQ		(IRQ_INTC_BASE + IRQ_MON)
 
 #define MONITOR_AHB_CHN		5
 #define MONITOR_MAX_CHN		6

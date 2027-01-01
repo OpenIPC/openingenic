@@ -26,6 +26,10 @@
 #include <soc/gpio.h>
 #include <soc/irq.h>
 #include "include/jzfb.h"
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 
 /*
  * The pins of the board.  These are an example for T31; change them, and
@@ -305,7 +309,11 @@ static int truly_tft240240_get_power(struct lcd_device *lcd)
 	return dev->lcd_power;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+static int truly_tft240240_set_mode(struct lcd_device *lcd, u32 xres, u32 yres)
+#else
 static int truly_tft240240_set_mode(struct lcd_device *lcd, struct fb_videomode *mode)
+#endif
 {
 	return 0;
 }

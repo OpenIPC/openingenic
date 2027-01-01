@@ -16,6 +16,10 @@
 #include <linux/slab.h>
 #include <linux/mutex.h>
 #include <linux/spi/spi.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 #include "ms419xx_spi_dev.h"
 
 #define SPIDEV_BUF_SIZE	8
@@ -130,6 +134,14 @@ static int jz_spidev_remove(struct spi_device *spi)
 	mutex_unlock(&g_spi_lock);
 	return 0;
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+static void jz_spidev_remove_void(struct spi_device *spi)
+{
+	jz_spidev_remove(spi);
+}
+#define jz_spidev_remove jz_spidev_remove_void
+#endif
 
 static const struct spi_device_id jz_id_table[] = {
 	{

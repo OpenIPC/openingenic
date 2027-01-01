@@ -32,6 +32,9 @@
 #include <linux/miscdevice.h>
 #include <soc/base.h>
 #include "jz-rsa.h"
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 
 #ifndef RSA_IOBASE	/* missing in the kernel headers of T31 */
 #define RSA_IOBASE	0x134c0000
@@ -154,7 +157,7 @@ static const struct file_operations rsa_fops = {
 	.release = rsa_release,
 };
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 static int rsa_clk_get(struct rsa_operation *rsa)
 {
 	struct clk *mux, *mpll;

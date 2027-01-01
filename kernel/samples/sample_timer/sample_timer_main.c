@@ -37,6 +37,9 @@
 #else
 #include <linux/mfd/jz_tcu.h>
 #endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc_tcu.h"
+#endif
 
 #define TIMER_SRC_FREQ (CONFIG_EXTAL_CLOCK * 1000000)
 #define TIMER_DIV (1 << (2 * TCU_PRESCALE_64))
@@ -287,7 +290,7 @@ static int sample_timer_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to get mfd cell\n");
 		goto err_free;
 	}
-	timer_data->tcu_chn = timer_data->cell->platform_data;
+	timer_data->tcu_chn = (void *)timer_data->cell->platform_data;
 
 	/* Timer configuration; the channel stands still until "enable" */
 	timer_chn_stop(timer_data->tcu_chn);
