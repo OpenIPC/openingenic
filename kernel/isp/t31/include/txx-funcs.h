@@ -35,6 +35,7 @@
 #include <mach/platform.h>
 /*#include <linux/seq_file.h>*/
 #include <jz_proc.h>
+#include "../../../compat/t31.h"
 
 struct jz_driver_common_interfaces {
 	unsigned int flags_0;			// The flags must be checked.

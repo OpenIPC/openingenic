@@ -11,7 +11,6 @@
 #include <linux/videodev2.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-ioctl.h>
-#include <media/videobuf2-core.h>
 #include <linux/proc_fs.h>
 
 #include "include/tx-isp-common.h"
@@ -179,25 +178,5 @@ struct tx_isp_frame_sources {
 #define vb_to_video_buffer(n)	(container_of((n), struct frame_channel_video_buffer, vb))
 #define miscdev_to_frame_chan(n)	(container_of((n), struct tx_isp_frame_channel, misc))
 #define sd_to_frame_sources(n) (container_of((n), struct tx_isp_frame_sources, sd))
-/**
- * isp_vb2_is_streaming() - return streaming status of the queue
- * @q:		videobuf queue
- */
-static inline bool isp_vb2_is_streaming(struct vb2_queue *q)
-{
-	return q->streaming;
-}
-
-/**
- * isp_vb2_is_busy() - return busy status of the queue
- * @q:		videobuf queue
- *
- * This function checks if queue has any buffers allocated.
- */
-static inline bool isp_vb2_is_busy(struct vb2_queue *q)
-{
-	return (q->num_buffers > 0);
-}
-
 
 #endif/*__TX_ISP_FRAME_CHANNEL_H__*/
