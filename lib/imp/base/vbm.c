@@ -341,12 +341,17 @@ static void free_pool(struct vbm_pool *p)
 }
 
 #if defined CHIP_T23 || defined CHIP_T21
-/* both chips refuse a pool without it; only T21 uses the answer */
+/* Both chips refuse a pool without it; only T21 uses the answer.  T23's closed driver does not write it: what comes back
+ * is what was in the kernel's memory. */
 static int ncu_size(void)
 {
 	struct ncu_info info = { 0 };
 
+#ifdef CHIP_T23
+	if (IMP_ISP_Tuning_GetNCUInfo(&info) >= 0) return 0;
+#else
 	if (IMP_ISP_Tuning_GetNCUInfo(&info) >= 0) return info.size;
+#endif
 	LOGE(TAG, "%s:IMP_ISP_Tuning_GetNCUInfo failed\n", "VBMCreatePool");
 	return -1;
 }
