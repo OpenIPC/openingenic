@@ -119,7 +119,8 @@ static void ProcessExtended(Aec* self,
                             int32_t skew);
 
 void* WebRtcAec_Create() {
-  Aec* aecpc = malloc(sizeof(Aec));
+  // Not in WebRTC: zeroed, as WebRtcAec_Free() is called with a part of it.
+  Aec* aecpc = calloc(1, sizeof(Aec));
 
   if (!aecpc) {
     return NULL;

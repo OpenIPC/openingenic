@@ -36,7 +36,7 @@ with their headers.
 
 ### Changed files
 
-Six files are changed, all others are as in version 0.3. The changes are marked with "Ingenic" and do what the closed libraries do.
+Eight files are changed, all others are as in version 0.3. The changes of six are marked with "Ingenic" and do what the closed libraries do.
 `aec/aec_ingenic.h` is new; it holds the settings and chooses by chip.
 
 | File | Change |
@@ -46,6 +46,9 @@ Six files are changed, all others are as in version 0.3. The changes are marked 
 | `aec/aec_core.h` | `WebRtcAec_SetIngenicConfig()` |
 | `aec/echo_cancellation.c`, `aec/include/echo_cancellation.h` | two more levels of suppression, `kAecNlpMore` and `kAecNlpMost` |
 | `ns/ns_core.c` | T23, T31, T40, T41: other numbers for the four modes |
+
+Our own changes are marked "Not in WebRTC": `aec/aec_core.c`, `aec/echo_cancellation.c`, `ns/noise_suppression.c` and
+`agc/legacy/analog_agc.c` no longer crash if memory is missing when a handle is created.
 
 There are two generations of the echo canceller: the first on T20, T21 and T30, the second on T23, T31, T40 and T41. T10 is treated like
 T21 without proof, as no closed library was found.

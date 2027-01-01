@@ -1697,7 +1697,8 @@ static void ProcessBlock(AecCore* aec) {
 
 AecCore* WebRtcAec_CreateAec() {
   int i;
-  AecCore* aec = malloc(sizeof(AecCore));
+  // Not in WebRTC: zeroed, as WebRtcAec_FreeAec() is called with a part of it.
+  AecCore* aec = calloc(1, sizeof(AecCore));
   if (!aec) {
     return NULL;
   }

@@ -57,7 +57,7 @@ OBJS := $(patsubst %.c,$(O)/obj/%.o,$(SRCS))
 
 $(LIB): $(OBJS) audioprocess.map
 	$(CC) -shared -Wl,-soname,$(@F) -Wl,--gc-sections -Wl,--version-script=audioprocess.map -Wl,-z,defs \
-		$(or $(CFLAGS),-O2 -g) $(LDFLAGS) -o $@ $(OBJS) -lm
+		$(or $(CFLAGS),-O2 -g) $(LDFLAGS) -o $@ $(OBJS) -lm -lpthread
 	$(FPU_CHECK)
 
 $(O)/obj/%.o: %.c Makefile

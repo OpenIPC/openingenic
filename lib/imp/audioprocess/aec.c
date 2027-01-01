@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Echo canceller, noise suppression and gain control of one microphone, set up from webrtc_profile.ini. */
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -155,11 +156,12 @@ static void read_modes(const struct section *s, AecIngenicConfig *c)
 }
 #endif
 
-static void read_aec(struct apm *a, const struct section *s)
+/* 1 if the memory is missing */
+static int read_aec(struct apm *a, const struct section *s)
 {
 	AecIngenicConfig *c = apm_aec_config(a);
 	char v[PROFILE_VALUE];
-	int level;
+	int level, r;
 
 	c->dtd_band = 2;
 	c->dtd_dx_ratio = 1.0f;
@@ -178,7 +180,7 @@ static void read_aec(struct apm *a, const struct section *s)
 	c->log_interval = 100;
 #endif
 
-	apm_aec_enable(a, flag_on(s, "AEC_enable"));
+	r = apm_aec_enable(a, flag_on(s, "AEC_enable"));
 #if AEC_GENERATION == 2
 	read_version(s);
 #endif
@@ -201,22 +203,23 @@ static void read_aec(struct apm *a, const struct section *s)
 	apm_aec_configure(a);
 	apm_aec_metrics(a, flag_on(s, "enable_metrics"));
 	apm_aec_delay_logging(a, flag_on(s, "enable_delay_logging"));
+	return r == APM_NO_MEMORY;
 }
 
-static void read_settings(struct aec *h, const char *file)
+static int read_settings(struct aec *h, const char *file)
 {
 	struct section s = { file, "AEC" };
-	int v;
+	int v, missing;
 
-	read_aec(h->apm, &s);
+	missing = read_aec(h->apm, &s);
 
 	s.name = "NS";
-	apm_ns_enable(h->apm, flag_on(&s, "NS_enable"));
+	missing |= apm_ns_enable(h->apm, flag_on(&s, "NS_enable")) == APM_NO_MEMORY;
 	v = CHOICE(&s, "set_level", 2, "kLow", "kModerate", "kHigh", "kVeryHigh");
 	if (v >= 0) apm_ns_level(h->apm, v);
 
 	s.name = "AGC";
-	apm_agc_enable(h->apm, flag_on(&s, "AGC_enable"));
+	missing |= apm_agc_enable(h->apm, flag_on(&s, "AGC_enable")) == APM_NO_MEMORY;
 	v = CHOICE(&s, "set_mode", AGC_FIXED, "kAdaptiveAnalog", "kAdaptiveDigital", "kFixedDigital");
 	apm_agc_mode(h->apm, v < 0 ? AGC_DIGITAL : v);
 	apm_agc_target(h->apm, integer(&s, "set_target_level_dbfs", 3));
@@ -229,6 +232,7 @@ static void read_settings(struct aec *h, const char *file)
 	h->far_gain = number(&s, "Frame_V", 1.0f);
 	s.name = "Set_Near_Frame";
 	h->near_gain = number(&s, "Frame_V", 1.0f);
+	return missing ? -1 : 0;
 }
 
 /* ---- recordings of what goes in and comes out */
@@ -288,12 +292,24 @@ static struct aec *start(int rate, const char *file)
 	h->magic = MAGIC;
 	h->rate = rate;
 	h->users = 1;
-	read_settings(h, file);
+	if (read_settings(h, file)) {
+		puts("err: no memory for the echo canceller");
+		apm_free(h->apm);
+		free(h);
+		return 0;
+	}
 	return h;
 }
 
 #if SHARED
 static struct aec *shared;
+/* held while the shared instance is used: microphones with a thread each may have it */
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+#define LOCK() pthread_mutex_lock(&lock)
+#define UNLOCK() pthread_mutex_unlock(&lock)
+#else
+#define LOCK() ((void)0)
+#define UNLOCK() ((void)0)
 #endif
 
 void *audio_process_aec_create(int rate, const char *profile)
@@ -301,6 +317,7 @@ void *audio_process_aec_create(int rate, const char *profile)
 	const char *file = PATH_ARGUMENT ? profile : PROFILE;
 	struct aec *h;
 
+	LOCK();
 #if SHARED
 	if ((h = shared)) {
 		puts("AEC init again");
@@ -314,6 +331,7 @@ void *audio_process_aec_create(int rate, const char *profile)
 #if PATH_ARGUMENT
 	if (h) open_records(h, file);
 #endif
+	UNLOCK();
 	return h;
 }
 
@@ -322,7 +340,7 @@ static void scale(int16_t *to, const int16_t *from, int n, float gain)
 	for (int i = 0; i < n; i++) to[i] = (int16_t)(int)((float)from[i] * gain);
 }
 
-int audio_process_aec_process(void *handle, struct aec_io *io)
+static int process(void *handle, struct aec_io *io)
 {
 	struct aec *h = handle;
 	int n, r;
@@ -346,7 +364,17 @@ int audio_process_aec_process(void *handle, struct aec_io *io)
 	return 0;
 }
 
-int audio_process_aec_free(void *handle)
+int audio_process_aec_process(void *handle, struct aec_io *io)
+{
+	int r;
+
+	LOCK();
+	r = process(handle, io);
+	UNLOCK();
+	return r;
+}
+
+static int release(void *handle)
 {
 	struct aec *h = handle;
 
@@ -365,4 +393,14 @@ int audio_process_aec_free(void *handle)
 	close_record(h->rec_filter);
 	free(h);
 	return 0;
+}
+
+int audio_process_aec_free(void *handle)
+{
+	int r;
+
+	LOCK();
+	r = release(handle);
+	UNLOCK();
+	return r;
 }

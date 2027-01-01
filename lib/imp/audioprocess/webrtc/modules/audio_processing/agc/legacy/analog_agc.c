@@ -1316,6 +1316,10 @@ int WebRtcAgc_get_config(void* agcInst, WebRtcAgcConfig* config) {
 
 void* WebRtcAgc_Create() {
   LegacyAgc* stt = malloc(sizeof(LegacyAgc));
+  // Not in WebRTC.
+  if (!stt) {
+    return NULL;
+  }
 
 #ifdef WEBRTC_AGC_DEBUG_DUMP
   stt->fpt = fopen("./agc_test_log.txt", "wt");

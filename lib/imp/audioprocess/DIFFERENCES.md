@@ -13,8 +13,8 @@ the same chip in the version README.md names.
 
 - **Two handles at once**, T10 to T31 except T23: each has its own state. Closed: the second replaces the first, whose memory is lost, and
   both handles work on the second.
-- **Two handles at once**, T23, T40, T41: both share the first one's state until the last is freed. Closed: the first free destroys it for
-  both.
+- **Two handles at once**, T23, T40, T41: both share the first one's state until the last is freed, and may be used by different threads.
+  Closed: the first free destroys it for both, and there is no lock.
 - A handle that is NULL or not from `create` gives -1, as in the closed library.
 - `create` returns NULL if memory is missing. Closed: a handle with which the next call crashes.
 - A rate with an odd number of samples in 10 ms, such as 22050 Hz, gives the error for a wrong rate. Closed: bus error.
@@ -28,6 +28,7 @@ the same chip in the version README.md names.
 
 ## Gain control, noise suppression, high-pass filter
 
+- `create` returns NULL if memory is missing. Closed: crash.
 - NULL as handle gives -1 or does nothing. The high-pass filter gives -1 for NULL as samples. Closed: crash.
 - `audio_process_agc_get_config()` fills the caller's structure. Closed: it fills a copy, the caller gets nothing.
 

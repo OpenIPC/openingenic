@@ -19,6 +19,10 @@
 
 NsHandle* WebRtcNs_Create() {
   NoiseSuppressionC* self = malloc(sizeof(NoiseSuppressionC));
+  // Not in WebRTC.
+  if (!self) {
+    return NULL;
+  }
   self->initFlag = 0;
   return (NsHandle*)self;
 }
