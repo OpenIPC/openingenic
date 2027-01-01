@@ -249,12 +249,12 @@ static int ingenic_dmic_dbus_resume(struct device *dev)
 {
 	return 0;
 }
-#endif
 
 static const struct dev_pm_ops ingenic_dmic_dbus_pm_ops = {
 	.suspend = ingenic_dmic_dbus_suspend,
 	.resume = ingenic_dmic_dbus_resume,
 };
+#endif
 
 struct platform_driver ingenic_dmic_dbus_driver = {
 	.probe = ingenic_dmic_dbus_probe,

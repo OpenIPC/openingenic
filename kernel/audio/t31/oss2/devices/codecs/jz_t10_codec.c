@@ -28,6 +28,7 @@
 #include <linux/miscdevice.h>
 #include <linux/input-polldev.h>
 #include <linux/input.h>
+#include <soc/gpio.h>
 
 #include "../xb47xx_i2s_v12.h"
 #include "jz_t10_codec.h"

@@ -288,7 +288,7 @@ static int xb_snd_probe(struct platform_device *pdev)
 			return ret;
 		}
 		/* register device */
-		ret = register_sound_special(&xb_snd_fops, ddata->minor);
+		ret = audio_register_dsp(&xb_snd_fops, ddata->minor);
 		if (ret != ddata->minor) {
 			snd_error_print("SOUND ERROR: register sound device error! minor = %d\n", ddata->minor);
 			return ret;
@@ -322,7 +322,7 @@ static int xb_snd_remove(struct platform_device *pdev)
 			return ret;
 		}
 		/* register device */
-		unregister_sound_special(ddata->minor);
+		audio_unregister_dsp(ddata->minor);
 
 		ddata->dev = &(pdev->dev);
 		if (ddata->exit) {
@@ -342,6 +342,7 @@ struct platform_device_id xb_snd_driver_ids[] = {
 		.name = DEV_DSP_NAME,
 		.driver_data = 0,
 	},
+	{ }
 };
 
 __refdata static struct platform_driver xb_snd_driver = {
@@ -359,6 +360,10 @@ __refdata static struct platform_driver xb_snd_driver = {
 
 static int __init xb_snd_init(void)
 {
+	int ret = audio_board_init();
+
+	if (ret)
+		return ret;
 #ifdef CONFIG_JZ_EXTERNAL_CODEC_V12
 	codec_i2c_drv_init(1);
 #endif
@@ -366,7 +371,10 @@ static int __init xb_snd_init(void)
 	printk("dmic driver init.\n");
 	dmic_drv_init();
 #endif
-	return platform_driver_register(&xb_snd_driver);
+	ret = platform_driver_register(&xb_snd_driver);
+	if (ret)
+		audio_board_exit();
+	return ret;
 }
 
 static void __exit xb_snd_exit(void)
@@ -378,6 +386,7 @@ static void __exit xb_snd_exit(void)
 	dmic_drv_exit();
 #endif
 	platform_driver_unregister(&xb_snd_driver);
+	audio_board_exit();
 }
 
 module_init(xb_snd_init);
