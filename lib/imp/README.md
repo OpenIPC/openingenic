@@ -1,9 +1,12 @@
 <!-- SPDX-License-Identifier: MIT -->
-# libimp, libalog, libsysutils
+# libimp, libalog, libsysutils, libaudioProcess
 
 Source for the three libraries of Ingenic's SDK that a camera program links with: `libimp.so` (picture, sound, encoder,
 overlay), `libalog.so` (log) and `libsysutils.so` (clock, keys, ADC, cipher and the like). They have the same names and the
 same functions as the closed ones, and use the same kernel drivers. A program does not have to be built again.
+
+`audioprocess/` holds a fourth one, `libaudioProcess.so`. libimp opens it when a program switches on noise suppression, echo cancelling, gain
+control or the high-pass filter. It is built on its own, has other licences (MIT and BSD) and its own `README.md`.
 
 | File | Holds |
 |---|---|
@@ -62,7 +65,7 @@ emulation only, those of T40 and T41 with a simulated driver. T20 and T21 have n
 run on T23 was with a slightly older state still.
 
 Not tried on any camera, as far as there are records: B pictures, partial frames, the second JPEG core of T41, several sensors,
-noise suppression and echo cancelling (they need `libaudioProcess.so`, which is not part of this), the cipher and ADC functions,
+cancelling of a real echo (see `audioprocess/README.md`), the cipher and ADC functions,
 H.265 for more than some seconds, runs of more than a day.
 
 ## Known bugs
@@ -127,5 +130,5 @@ does this on T10, T20, T30, T40 or T41 should have a serial console or another w
 
 ## Licence
 
-MIT, see `LICENSE` in the root of the repository and the SPDX line of each file. Files that name Allegro DVT
+MIT, except for `audioprocess/`, see there. The text is in `LICENSE` in the root of the repository; each file has an SPDX line. Files that name Allegro DVT
 are based on its MIT source, see `ORIGIN.md`.
