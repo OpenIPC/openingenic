@@ -109,7 +109,7 @@ static program with `IMP_AI_*` or `IMP_AO_*` does not link, because the `libdl.a
 | gcc 5.4, uClibc 0.9.33 (Ingenic) | builds | builds |
 | gcc 7.2, glibc 2.29 (Ingenic) | builds | builds |
 
-Results of the two older compilers have not been run.
+Of the two older compilers, only the static libraries of gcc 5.4 for T23 have been run, under emulation.
 
 T40 and T41 run programs with 64-bit FPU registers. The build therefore refuses helpers of libgcc that convert between
 64-bit integers and floating point, as they may be made for the other mode. The compiler with glibc needs
