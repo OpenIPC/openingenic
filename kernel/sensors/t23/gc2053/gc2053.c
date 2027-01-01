@@ -1335,9 +1335,7 @@ static int gc2053_set_fps(struct tx_isp_subdev *sd, int fps)
 
 static int gc2053_set_vflip(struct tx_isp_subdev *sd, int enable)
 {
-		struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
 	int ret = -1;
-	unsigned char val = 0x0;
 
     gc2053_write(sd, 0xfe, 0x00);
 	switch (enable)

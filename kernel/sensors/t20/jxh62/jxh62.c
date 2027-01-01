@@ -362,7 +362,7 @@ int jxh62_write(struct v4l2_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxh62_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxh62_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -465,7 +465,6 @@ static int jxh62_init(struct v4l2_subdev *sd, u32 enable)
 	struct tx_isp_notify_argument arg;
 	struct tx_isp_sensor_win_setting *wsize = &jxh62_win_sizes[0];
 	int ret = 0;
-	unsigned char val;
 
 	if(!enable)
 		return ISP_SUCCESS;

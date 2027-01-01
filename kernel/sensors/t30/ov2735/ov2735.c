@@ -456,7 +456,7 @@ static struct tx_isp_sensor_win_setting ov2735_win_sizes[] = {
 	}
 };
 
-static enum v4l2_mbus_pixelcode ov2735_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused ov2735_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 };
 
@@ -525,7 +525,7 @@ static int ov2735_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int ov2735_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ov2735_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

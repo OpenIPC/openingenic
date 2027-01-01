@@ -540,7 +540,7 @@ int jxq03p_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxq03p_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxq03p_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

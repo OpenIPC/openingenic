@@ -536,7 +536,7 @@ int imx335_write(struct tx_isp_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int imx335_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused imx335_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

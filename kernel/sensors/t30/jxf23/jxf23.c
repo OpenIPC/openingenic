@@ -541,7 +541,7 @@ static struct tx_isp_sensor_win_setting jxf23_win_sizes[] = {
 	}
 };
 
-static enum v4l2_mbus_pixelcode jxf23_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused jxf23_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 };
 
@@ -613,7 +613,7 @@ int jxf23_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxf23_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxf23_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

@@ -1459,12 +1459,12 @@ static int sc5235_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, v
 			ret = sc5235_set_digital_gain(sd, *(int*)arg);
 		break;
 	case TX_ISP_EVENT_SENSOR_INT_TIME_SHORT:
-    	if(arg)
-        	ret = sc5235_set_integration_time_short(sd, *(int*)arg);
-    	break;
+		if(arg)
+			ret = sc5235_set_integration_time_short(sd, *(int*)arg);
+		break;
 	case TX_ISP_EVENT_SENSOR_AGAIN_SHORT:
-    	if(arg)
-        	ret = sc5235_set_analog_gain_short(sd, *(int*)arg);
+		if(arg)
+			ret = sc5235_set_analog_gain_short(sd, *(int*)arg);
 		break;
 	case TX_ISP_EVENT_SENSOR_BLACK_LEVEL:
 		if(arg)
