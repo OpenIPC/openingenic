@@ -1,0 +1,17 @@
+# The SDK's module name
+MODULE_NAME := sample_motor
+OUT := $(MODULE_NAME)
+
+DIR := samples/motor2
+
+# T23, T30, T31, T40; the SDK of T41 has another driver, see stepper_motor2
+ifeq ($(CONFIG_SOC_T23)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40),y)
+SRCS := \
+  $(DIR)/motor.c
+
+OBJS := $(SRCS:%.c=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif

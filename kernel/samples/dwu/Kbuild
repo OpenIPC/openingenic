@@ -1,0 +1,17 @@
+# DDR watch unit: only the T40 has a description of its registers (the SDK's own driver)
+ifeq ($(CONFIG_SOC_T40),y)
+# Match the factory module name
+MODULE_NAME := jz_dwu
+OUT := $(MODULE_NAME)
+
+DIR := samples/dwu
+
+SRCS := \
+  $(DIR)/dwu.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif

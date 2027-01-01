@@ -1,0 +1,16 @@
+ifeq ($(CONFIG_SOC_T23),y)
+# Match the factory module name
+MODULE_NAME := eeprom_at24
+OUT := $(MODULE_NAME)
+
+DIR := samples/eeprom_at24
+
+SRCS := \
+  $(DIR)/at24.c
+
+OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif

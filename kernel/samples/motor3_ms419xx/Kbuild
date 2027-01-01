@@ -1,0 +1,22 @@
+# The SDK's module name
+MODULE_NAME := sample_motor
+OUT := $(MODULE_NAME)
+
+DIR := samples/motor3_ms419xx
+
+# T23, T30, T31, T40, T41
+ifeq ($(CONFIG_SOC_T23)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31)$(CONFIG_SOC_T40)$(CONFIG_SOC_T41),y)
+ifneq ($(CONFIG_SPI_MASTER),y)
+$(warning sample_motor (MS419xx) needs a kernel with CONFIG_SPI and CONFIG_SPI_MASTER, this module will not load)
+endif
+
+SRCS := \
+  $(DIR)/motor.c \
+  $(DIR)/ms419xx_spi_dev.c
+
+OBJS := $(SRCS:%.c=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif

@@ -1,0 +1,33 @@
+# Frame buffer (jzfb) and Truly 240x240 panel (lcd-device) for the smart LCD controller of T23, T30 and T31.
+#
+# The kernel needs CONFIG_FB=y.  CONFIG_FB_VSYNC_SKIP is used if it is set.
+# T40 has another display unit, and for T41 the kernel brings its own driver (CONFIG_FB_INGENIC_V14).
+
+ifeq ($(CONFIG_SOC_T23)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31),y)
+
+DIR := samples/slcd
+
+ifeq ($(CONFIG_FB),)
+$(warning samples/slcd: this kernel has no CONFIG_FB, jzfb will not load)
+endif
+
+jzfb-objs := $(DIR)/jz_fb.o
+# The kernel's own drawing helpers are used where it has them
+ifeq ($(CONFIG_FB_CFB_COPYAREA),)
+jzfb-objs += $(DIR)/cfbcopyarea.o
+endif
+ifeq ($(CONFIG_FB_CFB_FILLRECT),)
+jzfb-objs += $(DIR)/cfbfillrect.o
+endif
+ifeq ($(CONFIG_FB_CFB_IMAGEBLIT),)
+jzfb-objs += $(DIR)/cfbimgblt.o
+endif
+
+lcd-device-objs := $(DIR)/lcd-device_truly240240.o
+ifeq ($(CONFIG_LCD_CLASS_DEVICE),)
+lcd-device-objs += $(DIR)/lcd.o
+endif
+
+obj-m += jzfb.o lcd-device.o
+
+endif

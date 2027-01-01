@@ -15,7 +15,18 @@ else
 include $(src)/sinfo/Kbuild
 include $(src)/gpio/Kbuild
 include $(src)/misc/sample_pwm/Kbuild
+# two of the samples for T41 build a module with this name as well
+ifeq ($(if $(CONFIG_SOC_T41),$(filter stepper_motor stepper_motor2,$(SAMPLES))),)
 include $(src)/misc/motor/Kbuild
+endif
+
+# sample drivers, only the ones that are asked for: SAMPLES="motor2 sample_timer", see samples/README.md
+ifneq ($(word 2,$(filter motor2 motor3_ms419xx motor_i2c,$(SAMPLES)))$(word 2,$(filter stepper_motor stepper_motor2,$(SAMPLES))),)
+$(error SAMPLES: two of these motor drivers have the same module name)
+endif
+ifneq ($(SAMPLES),)
+include $(patsubst %,$(src)/samples/%/Kbuild,$(SAMPLES))
+endif
 
 #### PLATFORM ####
 ifeq ($(CONFIG_SOC_T10)$(CONFIG_SOC_T20)$(CONFIG_SOC_T21)$(CONFIG_SOC_T30)$(CONFIG_SOC_T31),y)

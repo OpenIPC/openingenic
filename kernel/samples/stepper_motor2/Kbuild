@@ -1,0 +1,17 @@
+# The SDK's module name
+MODULE_NAME := motor
+OUT := $(MODULE_NAME)
+
+DIR := samples/stepper_motor2
+
+# T41
+ifeq ($(CONFIG_SOC_T41),y)
+SRCS := \
+  $(DIR)/stepper_motor2.c
+
+OBJS := $(SRCS:%.c=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif

@@ -1,0 +1,17 @@
+# The SDK's module name
+MODULE_NAME := sample_motor
+OUT := $(MODULE_NAME)
+
+DIR := samples/motor_i2c
+
+# T23 only: the pin and timer channel of the 24 MHz clock are those of T23
+ifeq ($(CONFIG_SOC_T23),y)
+SRCS := \
+  $(DIR)/motor.c
+
+OBJS := $(SRCS:%.c=%.o)
+
+$(OUT)-objs := $(OBJS)
+
+obj-m += $(OUT).o
+endif
