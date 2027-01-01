@@ -304,7 +304,9 @@ static int32_t process_one_adapter(struct device *dev, void *data)
 	int32_t ret;
 	int32_t i = 0;
 	int32_t j = 0;
+#if defined(CONFIG_SOC_T41) && defined(CONFIG_KERNEL_4_4_94)
 	struct clk *sclk;
+#endif
 	struct clk *mclk;
 	struct i2c_adapter *adap;
 	uint8_t scnt = sizeof(g_sinfo)/sizeof(g_sinfo[0]);
@@ -370,7 +372,7 @@ static int32_t process_one_adapter(struct device *dev, void *data)
 
 		clk_set_rate(mclk, g_sinfo[i].clk);
 
-#if defined (CONFIG_SOC_T40) || (CONFIG_SOC_T41)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 		clk_prepare_enable(mclk);
 #else
 		clk_enable(mclk);
@@ -453,7 +455,9 @@ end_sensor_find:
 static int32_t sensor_open(void)
 {
 	int ret = -1;
+#if defined(CONFIG_SOC_T41) && defined(CONFIG_KERNEL_4_4_94)
 	struct clk *sclk;
+#endif
 	struct clk *mclk;
 	if (-1 == g_sensor_id)
 		return 0;
@@ -485,7 +489,7 @@ static int32_t sensor_open(void)
 	}
 	clk_set_rate(mclk, g_sinfo[g_sensor_id].clk);
 
-#if defined (CONFIG_SOC_T40) || (CONFIG_SOC_T41)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 	clk_prepare_enable(mclk);
 #else
 	clk_enable(mclk);

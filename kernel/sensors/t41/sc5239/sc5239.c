@@ -26,6 +26,10 @@
 #include <sensor-common.h>
 #include <txx-funcs.h>
 
+#ifndef fallthrough
+#define fallthrough do {} while (0)
+#endif
+
 #define sc5239_CHIP_ID_H (0x52)
 #define sc5239_CHIP_ID_L (0x35)
 #define sc5239_REG_END 0xffff
@@ -1149,6 +1153,7 @@ static int sc5239_set_fps(struct tx_isp_subdev *sd, int fps)
 	case 1:
 		sclk = 4000 * 1380 * 15 * 4;
 		max_fps = 15;
+		fallthrough;
 	default:
 		ISP_ERROR("Now we do not support this framerate!!!\n");
 		break;

@@ -468,7 +468,7 @@ int sc4335_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int sc4335_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sc4335_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -570,7 +570,7 @@ static int sc4335_set_expo(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int sc4335_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused sc4335_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
@@ -585,7 +585,7 @@ static int sc4335_set_integration_time(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int sc4335_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused sc4335_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 
 	int ret = 0;

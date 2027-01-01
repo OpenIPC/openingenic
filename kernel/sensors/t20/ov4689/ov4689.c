@@ -1679,7 +1679,7 @@ static struct tx_isp_sensor_win_setting ov4689_win_sizes[] = {
 	}
 };
 
-static enum v4l2_mbus_pixelcode ov4689_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused ov4689_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 };
 
@@ -1743,7 +1743,7 @@ int ov4689_write(struct v4l2_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int ov4689_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ov4689_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -2118,7 +2118,7 @@ static int ov4689_probe(struct i2c_client *client,
 	struct tx_isp_video_in *video;
 	struct tx_isp_sensor *sensor;
 	struct tx_isp_sensor_win_setting *wsize = &ov4689_win_sizes[0];
-	int ret;
+	int __maybe_unused ret;
 
 	sensor = (struct tx_isp_sensor *)kzalloc(sizeof(*sensor), GFP_KERNEL);
 	if(!sensor){

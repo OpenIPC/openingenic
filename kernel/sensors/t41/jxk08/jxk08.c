@@ -36,7 +36,7 @@
 
 uint8_t dismode;
 static int rst_gpio = GPIO_PA(18);
-static int pwdn_gpio = -1;
+static int __maybe_unused pwdn_gpio = -1;
 
 static int shvflip = 1;
 module_param(shvflip, int, S_IRUGO);
@@ -420,7 +420,7 @@ static int jxk08_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 static int jxk08_write_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
-	unsigned char val;
+	unsigned char __maybe_unused val;
 	while (vals->reg_num != JXK08_REG_END)
 	{
 		if (vals->reg_num == JXK08_REG_DELAY)

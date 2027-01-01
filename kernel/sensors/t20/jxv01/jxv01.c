@@ -424,7 +424,7 @@ int jxv01_write(struct v4l2_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxv01_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxv01_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -555,7 +555,6 @@ static int jxv01_init(struct v4l2_subdev *sd, u32 enable)
 	struct tx_isp_notify_argument arg;
 	struct tx_isp_sensor_win_setting *wsize = &jxv01_win_sizes[0];
 	int ret = 0;
-	unsigned char val;
 
 	if(!enable)
 		return ISP_SUCCESS;

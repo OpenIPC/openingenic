@@ -81,7 +81,7 @@ static inline unsigned int ingenic_irq(unsigned int irq)
 
 static inline int ingenic_platform_get_irq(struct platform_device *pdev, unsigned int num)
 {
-	int irq = platform_get_irq(pdev, num);
+	int irq = platform_get_irq_optional(pdev, num);
 
 	if (irq < IRQ_INTC_BASE)
 		return irq;
@@ -401,10 +401,10 @@ static inline __printf(2, 3) int ingenic_seq_printf(struct seq_file *m, const ch
 #define ACCESS_ONCE(x) (*(volatile typeof(x) *)&(x))
 #endif
 
-/* cached memory, synced by hand with dma_cache_sync() */
+/* cached memory, synced by hand with dma_cache_sync(); the kernel picks the zone itself and refuses GFP_DMA */
 static inline void *ingenic_dma_alloc_noncoherent(struct device *dev, size_t size, dma_addr_t *handle, gfp_t gfp)
 {
-	return dma_alloc_noncoherent(dev, size, handle, DMA_BIDIRECTIONAL, gfp);
+	return dma_alloc_noncoherent(dev, size, handle, DMA_BIDIRECTIONAL, gfp & ~GFP_DMA);
 }
 #define dma_alloc_noncoherent ingenic_dma_alloc_noncoherent
 
