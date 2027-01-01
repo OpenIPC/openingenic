@@ -25,6 +25,7 @@ MODULE_DESCRIPTION("JZ Common");
 #define avpu_dmabuf_lock(lock) mutex_lock(lock)
 #define avpu_dmabuf_unlock(lock) mutex_unlock(lock)
 #else
+#include <linux/dma-resv.h>
 #define avpu_dmabuf_lock_var(lock, buf) struct dma_resv *lock = (buf)->resv
 #define avpu_dmabuf_lock(lock) dma_resv_assert_held(lock)
 #define avpu_dmabuf_unlock(lock) do { } while (0)
