@@ -687,7 +687,7 @@ int ov9750_write(struct v4l2_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int ov9750_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ov9750_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

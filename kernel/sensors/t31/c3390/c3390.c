@@ -448,7 +448,7 @@ static int c3390_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 	return 0;
 }
 
-static int c3390_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused c3390_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 
@@ -462,7 +462,7 @@ static int c3390_set_integration_time(struct tx_isp_subdev *sd, int value)
 	return 0;
 }
 
-static int c3390_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused c3390_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 

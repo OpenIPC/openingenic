@@ -81,7 +81,7 @@ static inline unsigned int ingenic_irq(unsigned int irq)
 
 static inline int ingenic_platform_get_irq(struct platform_device *pdev, unsigned int num)
 {
-	int irq = platform_get_irq(pdev, num);
+	int irq = platform_get_irq_optional(pdev, num);
 
 	if (irq < IRQ_INTC_BASE)
 		return irq;

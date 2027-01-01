@@ -999,7 +999,7 @@ int ov5695_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value)
 }
 
 
-static int ov5695_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ov5695_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -1063,7 +1063,7 @@ static int ov5695_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 	return 0;
 }
 
-static int ov5695_set_expo(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused ov5695_set_expo(struct tx_isp_subdev *sd, int value)
 {
     int ret = 0;
     int it = (value & 0xffff) << 4;

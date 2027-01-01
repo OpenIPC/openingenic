@@ -397,7 +397,7 @@ static struct tx_isp_sensor_win_setting sc2230_win_sizes[] = {
 	}
 };
 
-static enum v4l2_mbus_pixelcode sc2230_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused sc2230_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 	V4L2_MBUS_FMT_SBGGR12_1X12,
 };
@@ -460,7 +460,7 @@ int sc2230_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int sc2230_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sc2230_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

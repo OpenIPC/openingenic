@@ -367,7 +367,7 @@ int sp1409_read(struct v4l2_subdev *sd, unsigned short reg, unsigned char *value
 			.addr	= client->addr,
 			.flags	= 0,
 			.len	= 1,
-			.buf	= &reg,
+			.buf	= (unsigned char *)&reg,
 		},
 		[1] = {
 			.addr	= client->addr,
@@ -403,7 +403,7 @@ int sp1409_write(struct v4l2_subdev *sd, unsigned char reg, unsigned char value)
 	return ret;
 }
 
-static int sp1409_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sp1409_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

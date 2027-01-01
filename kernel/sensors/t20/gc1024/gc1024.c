@@ -511,7 +511,7 @@ static int gc1024_write(struct v4l2_subdev *sd, unsigned char reg,
 }
 
 
-static int gc1024_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused gc1024_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

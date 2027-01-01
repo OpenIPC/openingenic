@@ -295,7 +295,7 @@ static struct tx_isp_sensor_win_setting sp140a_win_sizes[] = {
 
 struct tx_isp_sensor_win_setting *wsize = &sp140a_win_sizes[0];
 
-static enum v4l2_mbus_pixelcode sp140a_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused sp140a_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 };
 
@@ -354,7 +354,7 @@ int sp140a_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int sp140a_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sp140a_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -736,8 +736,6 @@ static int sp140a_probe(struct i2c_client *client,
     struct clk *clkm = NULL;
     unsigned int arate = 0, mrate = 0;
     unsigned int want_rate = 0;
-	int i = 0;
-	int ret;
 
 	sensor = (struct tx_isp_sensor *)kzalloc(sizeof(*sensor), GFP_KERNEL);
 	if(!sensor){
@@ -807,9 +805,6 @@ static int sp140a_probe(struct i2c_client *client,
 
 	return 0;
 
-err_set_sensor_gpio:
-	private_clk_disable(sensor->mclk);
-	private_clk_put(sensor->mclk);
 err_get_mclk:
 	kfree(sensor);
 

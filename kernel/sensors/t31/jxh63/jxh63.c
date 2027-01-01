@@ -539,7 +539,7 @@ int jxh63_write(struct tx_isp_subdev *sd, unsigned char reg,
 	return ret;
 }
 
-static int jxh63_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxh63_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -621,7 +621,7 @@ static int jxh63_set_expo(struct tx_isp_subdev* sd, int value)
 	return ret;
 }
 
-static int jxh63_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused jxh63_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	unsigned int expo = value;
 	int ret = 0;
@@ -632,7 +632,7 @@ static int jxh63_set_integration_time(struct tx_isp_subdev *sd, int value)
 
 	return 0;
 }
-static int jxh63_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused jxh63_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	/* 0x00 bit[6:0] */
 	jxh63_write(sd, 0x00, (unsigned char)(value & 0x7f));

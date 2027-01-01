@@ -566,7 +566,7 @@ int sc2235_write(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value)
 	return ret;
 }
 
-static int sc2235_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused sc2235_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

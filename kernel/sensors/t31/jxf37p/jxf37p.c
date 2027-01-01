@@ -443,7 +443,7 @@ int jxf37p_write(struct tx_isp_subdev *sd, unsigned char reg, unsigned char valu
 	return ret;
 }
 
-static int jxf37p_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused jxf37p_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

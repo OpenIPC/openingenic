@@ -670,7 +670,7 @@ static int gc2033_write(struct v4l2_subdev *sd, unsigned char reg, unsigned char
 }
 
 
-static int gc2033_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused gc2033_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -761,7 +761,7 @@ static int gc2033_set_analog_gain(struct v4l2_subdev *sd, int value)
 		return ret;
 	}
 	/*** dark sun ***/
-	ret = gc2033_read(sd, 0xb6, &tmp);
+	ret = gc2033_read(sd, 0xb6, (unsigned char *)&tmp);
 	if (ret < 0) {
 		return ret;
 	}
