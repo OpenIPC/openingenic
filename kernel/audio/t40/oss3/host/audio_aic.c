@@ -1964,6 +1964,10 @@ static int audio_aic_probe(struct platform_device *pdev)
 		platform_device_register(codec_device);
 		codec_type = INNER_CODEC;
 	}
+	if (!aic->livingcodec) {
+		audio_err_print("no codec came up.\n");
+		goto err_no_codec;
+	}
 	__i2s_disable(aic);
 	schedule_timeout(5);
 	__i2s_disable(aic);
@@ -2068,6 +2072,18 @@ static int audio_aic_probe(struct platform_device *pdev)
 failed_register_aec_pipe:
 failed_register_spk_pipe:
 failed_register_amic_pipe:
+err_no_codec:
+	if (aic->incodec)
+		inner_codec_release(aic->incodec);
+	if (INNER_CODEC == codec_type) {
+		platform_device_unregister(codec_device);
+		platform_driver_unregister(&audio_codec_driver);
+	}
+	if (aic->codec_file)
+		proc_remove(aic->codec_file);
+	if (aic->codec_dir)
+		proc_remove(aic->codec_dir);
+	clk_disable_unprepare(aic->aic_clock);
 
 err_get_aic_clk:
 	devm_clk_put(&pdev->dev, aic->mic_clock);
@@ -2093,6 +2109,8 @@ err_aic_ioremap:
 	release_mem_region(aic->res->start, resource_size(aic->res));
 err_req_mem_region:
 err_get_resource:
+	platform_set_drvdata(pdev, NULL);
+	globe_aic = NULL;
 	kfree(aic);
 	return -1;
 }

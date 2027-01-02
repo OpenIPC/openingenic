@@ -1518,12 +1518,11 @@ int register_audio_debug_ops(char *name, struct file_operations *debug_ops, void
 
 extern struct platform_driver audio_aic_driver;
 
-/* No unit came up, for example because the device tree has none: leave no /dev/dsp without anything behind it */
-static int audio_dsp_undo_probe(struct platform_device *pdev, struct audio_dsp_device *dspdev)
+/* No unit came up, for example because the device tree has none, or there is no /dev/dsp: take everything back */
+static int audio_dsp_undo_probe(struct platform_device *pdev, struct audio_dsp_device *dspdev, int ret)
 {
 	struct platform_device **subdevs = pdev->dev.platform_data;
 
-	misc_deregister(&dspdev->miscdev);
 	if (aic_enable) {
 		platform_device_unregister(subdevs[0]);
 		platform_driver_unregister(&audio_aic_driver);
@@ -1532,7 +1531,7 @@ static int audio_dsp_undo_probe(struct platform_device *pdev, struct audio_dsp_d
 	platform_set_drvdata(pdev, NULL);
 	globe_dspdev = NULL;
 	kfree(dspdev);
-	return -ENODEV;
+	return ret;
 }
 
 static int audio_dsp_probe(struct platform_device *pdev)
@@ -1554,12 +1553,6 @@ static int audio_dsp_probe(struct platform_device *pdev)
 	dspdev->miscdev.minor = MISC_DYNAMIC_MINOR;
 	dspdev->miscdev.name = "dsp";
 	dspdev->miscdev.fops = &audio_dsp_fops;
-	ret = misc_register(&dspdev->miscdev);
-	if (ret < 0) {
-		ret = -ENOENT;
-		audio_err_print("Failed to register tx-isp miscdev!\n");
-		goto failed_misc_register;
-	}
 
 	dspdev->proc = jz_proc_mkdir("audio");
 	if (!dspdev->proc) {
@@ -1588,15 +1581,20 @@ static int audio_dsp_probe(struct platform_device *pdev)
 	dspdev->refcnt = 0;
 	dspdev->version = AUDIO_DRIVER_VERSION;
 	if (AUDIO_NEW_KERNEL && !dspdev->routes[AUDIO_ROUTE_AMIC_ID].pipe)
-		return audio_dsp_undo_probe(pdev, dspdev);
+		return audio_dsp_undo_probe(pdev, dspdev, -ENODEV);
+
+	/* last, as a program may open it at once */
+	ret = misc_register(&dspdev->miscdev);
+	if (ret < 0) {
+		audio_err_print("Failed to register tx-isp miscdev!\n");
+		return audio_dsp_undo_probe(pdev, dspdev, -ENOENT);
+	}
 
 	printk("@@@@ audio driver ok(version %s) @@@@@\n", dspdev->version);
 
 	return 0;
 
 failed_to_proc:
-	misc_deregister(&dspdev->miscdev);
-failed_misc_register:
 	kfree(dspdev);
 exit:
 	return ret;
