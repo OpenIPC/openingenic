@@ -2353,28 +2353,18 @@ static inline int dmic_copy_to_user(struct dsp_pipe *dp, struct task_node *node)
  * stream can be stopped, which clears the list of fragments, or started again
  * with fewer of them: look again with the mutex held.
  */
-static bool dsp_lock_pipe(struct dsp_pipe *dp, unsigned int index)
+static bool __dsp_lock_pipe(struct dsp_pipe *dp, unsigned int index, unsigned int subclass)
 {
-	mutex_lock(&dp->mutex);
+	mutex_lock_nested(&dp->mutex, subclass);
 	if(dp->is_trans && index < dp->fragment_cnt)
 		return true;
 	mutex_unlock(&dp->mutex);
 	return false;
 }
 
+#define dsp_lock_pipe(dp, index)	__dsp_lock_pipe(dp, index, 0)
 /* the speaker's fragments, while the mutex of the microphone is held */
-#if AUDIO_NEW_KERNEL
-static bool dsp_lock_second_pipe(struct dsp_pipe *dp, unsigned int index)
-{
-	mutex_lock_nested(&dp->mutex, SINGLE_DEPTH_NESTING);
-	if (dp->is_trans && index < dp->fragment_cnt)
-		return true;
-	mutex_unlock(&dp->mutex);
-	return false;
-}
-#else
-#define dsp_lock_second_pipe dsp_lock_pipe
-#endif
+#define dsp_lock_second_pipe(dp, index)	__dsp_lock_pipe(dp, index, SINGLE_DEPTH_NESTING)
 
 #ifndef CONFIG_JZ_TS_DMIC
 static void dsp_workqueue_handle(struct work_struct *work)

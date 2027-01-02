@@ -329,6 +329,9 @@ static void isp_start_writer(struct isp_core_output_channel *chan, unsigned int 
 		default:
 			break;
 	}
+	/* on, and noted as on: a bank without a buffer of its own then cancels the writing */
+	chan->dma_state = 1;
+	isp_enable_dma_transfer(chan, 1);
 }
 
 /* gives the banks the buffers queued so far, a bank without one the address of the first; false when there is none */

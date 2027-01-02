@@ -73,7 +73,7 @@ static irqreturn_t isp_irq_thread_handle(int this_irq, void *dev)
 /* the device may have several interrupts, all with the same handler */
 int tx_isp_request_irq(struct platform_device *pdev, struct tx_isp_irq_device *irqdev)
 {
-	int i, irq;
+	int i, irq, ret;
 
 	if(!pdev || !irqdev){
 		ISP_ERROR("%s[%d] the parameters are invalid!\n",__func__,__LINE__);
@@ -94,8 +94,10 @@ int tx_isp_request_irq(struct platform_device *pdev, struct tx_isp_irq_device *i
 		private_spin_lock_init(&irqdev->slock[i]);
 		irqdev->enable_irq = tx_isp_enable_irq;
 		irqdev->disable_irq = tx_isp_disable_irq;
-		if (private_request_threaded_irq(irq, isp_irq_handle, isp_irq_thread_handle,
-						 IRQF_ONESHOT, pdev->name, irqdev)) {
+		ret = private_request_threaded_irq(irq, isp_irq_handle, isp_irq_thread_handle,
+						   IRQF_ONESHOT, pdev->name, irqdev);
+		irq_clear_status_flags(irq, IRQ_NOAUTOEN);	/* not for the next user of the line */
+		if (ret) {
 			ISP_ERROR("%s[%d] Failed to request irq(%d).\n", __func__,__LINE__, irq);
 			irqdev->irq[i] = 0;
 			irqdev->irq_num = i;
