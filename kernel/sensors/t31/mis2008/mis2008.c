@@ -628,7 +628,7 @@ static struct tx_isp_sensor_win_setting mis2008_win_sizes[] = {
 
 struct tx_isp_sensor_win_setting *wsize = &mis2008_win_sizes[0];
 
-static enum v4l2_mbus_pixelcode mis2008_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused mis2008_mbus_code[] = {
 	V4L2_MBUS_FMT_SGRBG12_1X12,
 };
 
@@ -698,7 +698,7 @@ int mis2008_write(struct tx_isp_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int mis2008_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused mis2008_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -916,7 +916,7 @@ static int mis2008_set_mode(struct tx_isp_subdev *sd, int value)
 	return ret;
 }
 
-static int mis2008_set_vflip(struct tx_isp_subdev *sd, int enable)
+static int __maybe_unused mis2008_set_vflip(struct tx_isp_subdev *sd, int enable)
 {
 	return 0;
 }

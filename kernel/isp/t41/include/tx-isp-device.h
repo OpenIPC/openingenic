@@ -176,10 +176,8 @@ enum tx_isp_module_state {
 struct tx_isp_subdev_internal_ops {
 	int (*activate_module)(struct tx_isp_subdev *sd);
 	int (*slake_module)(struct tx_isp_subdev *sd);
-#ifdef CONFIG_PM
-        int (*suspend_module)(struct tx_isp_subdev *sd);
-        int (*resume_module)(struct tx_isp_subdev *sd);
-#endif
+	int (*suspend_module)(struct tx_isp_subdev *sd);
+	int (*resume_module)(struct tx_isp_subdev *sd);
 };
 
 struct tx_isp_subdev_ops {

@@ -637,7 +637,7 @@ static struct tx_isp_sensor_win_setting mis2006_win_sizes[] = {
 
 struct tx_isp_sensor_win_setting *wsize = &mis2006_win_sizes[0];
 
-static enum v4l2_mbus_pixelcode mis2006_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused mis2006_mbus_code[] = {
 	V4L2_MBUS_FMT_SGRBG12_1X12,
 };
 
@@ -707,7 +707,7 @@ int mis2006_write(struct tx_isp_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int mis2006_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused mis2006_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -784,7 +784,7 @@ static int mis2006_set_expo(struct tx_isp_subdev *sd, int value)
 
 }
 
-static int mis2006_set_integration_time(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused mis2006_set_integration_time(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 	ret = mis2006_write(sd,  0x3100, (unsigned char)((value >> 8)& 0xff));
@@ -795,7 +795,7 @@ static int mis2006_set_integration_time(struct tx_isp_subdev *sd, int value)
 
 }
 
-static int mis2006_set_analog_gain(struct tx_isp_subdev *sd, int value)
+static int __maybe_unused mis2006_set_analog_gain(struct tx_isp_subdev *sd, int value)
 {
 	int ret = 0;
 	ret = mis2006_write(sd, 0x3102, (unsigned char)(value));
@@ -928,7 +928,7 @@ static int mis2006_set_mode(struct tx_isp_subdev *sd, int value)
 	return ret;
 }
 
-static int mis2006_set_vflip(struct tx_isp_subdev *sd, int enable)
+static int __maybe_unused mis2006_set_vflip(struct tx_isp_subdev *sd, int enable)
 {
 	return 0;
 }

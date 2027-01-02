@@ -16,6 +16,12 @@
 
 #include "avpu_ip.h"
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+/* compat.h also prepares the clock, which sleeps; the probe function did that, and here a spinlock is held */
+#undef clk_enable
+#undef clk_disable
+#endif
+
 int avpu_codec_bind_channel(struct avpu_codec_chan *chan,
 			    struct inode *inode)
 {

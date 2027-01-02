@@ -1,0 +1,7 @@
+# Only for new kernels, see the top Kbuild. One kernel serves several chips here, so it has no CONFIG_SOC_*: the modules
+# are built for the chip named in SOC.
+CONFIG_SOC_$(shell echo $(SOC) | tr a-z A-Z) := y
+ccflags-y += -DCONFIG_SOC_$(shell echo $(SOC) | tr a-z A-Z)=1 -DCONFIG_EXTAL_CLOCK=24
+ccflags-y += -I$(src)/compat/$(SOC) -I$(src)/compat/include -include $(src)/compat/compat.h
+# many drivers have functions that are global for no reason; the vendor kernels did not warn of that
+ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations

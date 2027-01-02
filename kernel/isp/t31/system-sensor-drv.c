@@ -702,7 +702,7 @@ struct proc_dir_entry *private_proc_create_data(const char *name, umode_t mode,
 int private_driver_get_interface(void)
 {
 	/* the callee reports a mismatch of the flags; it is not fatal */
-	int ret = private_get_driver_interface(&pfaces);
+	int ret __maybe_unused = private_get_driver_interface(&pfaces);
 
 	return pfaces ? 0 : -1;
 }

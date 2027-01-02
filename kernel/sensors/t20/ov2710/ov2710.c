@@ -612,7 +612,7 @@ static struct tx_isp_sensor_win_setting ov2710_win_sizes[] = {
 	}
 };
 
-static enum v4l2_mbus_pixelcode ov2710_mbus_code[] = {
+static enum v4l2_mbus_pixelcode __maybe_unused ov2710_mbus_code[] = {
 	V4L2_MBUS_FMT_SBGGR10_1X10,
 };
 
@@ -691,7 +691,7 @@ int ov2710_write(struct v4l2_subdev *sd, uint16_t reg,
 	return ret;
 }
 
-static int ov2710_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
+static int __maybe_unused ov2710_read_array(struct v4l2_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;
@@ -819,8 +819,8 @@ static int ov2710_init(struct v4l2_subdev *sd, u32 enable)
 static int ov2710_s_stream(struct v4l2_subdev *sd, int enable)
 {
 	int ret = 0;
-	int val = 0;
-	unsigned char value = 0;
+	int __maybe_unused val = 0;
+	unsigned char __maybe_unused value = 0;
 
 	if (enable) {
 		if (data_interface == TX_SENSOR_DATA_INTERFACE_DVP){

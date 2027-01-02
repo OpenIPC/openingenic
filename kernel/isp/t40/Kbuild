@@ -53,4 +53,9 @@ OBJS := $(SRCS:%.c=%.o) $(ASM_SRCS:%.S=%.o)
 
 $(OUT)-objs := $(OBJS)
 
+# many functions here are global and have no prototype; new kernels warn about that by default
+ifeq ($(filter 3 4,$(VERSION)),)
+ccflags-y += -Wno-missing-prototypes
+endif
+
 obj-m += $(OUT).o

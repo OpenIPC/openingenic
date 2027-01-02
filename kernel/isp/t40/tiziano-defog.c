@@ -589,7 +589,7 @@ static u8 defog_air(const struct defog_tuning *t, struct defog_state *s, int val
 	int y;
 
 	if (!(s->known[value] & DEFOG_KNOWN_AIR)) {
-		y = ((curve[1] - curve[0]) * (value & 15) + 8 >> 4) + curve[0];
+		y = (((curve[1] - curve[0]) * (value & 15) + 8) >> 4) + curve[0];
 		s->air_lut[value] = (t->air_min * 0x10000 +
 				     (y * (t->air_max - t->air_min) + 0x7f) * 0x101) >> 16;
 		s->known[value] |= DEFOG_KNOWN_AIR;

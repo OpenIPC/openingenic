@@ -711,6 +711,7 @@ static int ispcore_core_ops_init(struct tx_isp_subdev *sd, int on)
 		tisp_deinit();	/* the next start would lose all its buffers */
 		return -EINVAL;
 	}
+	txx_fw_thread_prio(core->process_thread);
 	core->state = TX_ISP_MODULE_INIT;
 	return 0;
 }
@@ -1054,7 +1055,7 @@ err_channels:
 	return -EINVAL;
 }
 
-static int __exit tx_isp_core_remove(struct platform_device *pdev)
+static int __txx_remove tx_isp_core_remove(struct platform_device *pdev)
 {
 	struct tx_isp_core_device *core = tx_isp_get_subdevdata(private_platform_get_drvdata(pdev));
 
@@ -1076,7 +1077,7 @@ static int __exit tx_isp_core_remove(struct platform_device *pdev)
 
 struct platform_driver tx_isp_core_driver = {
 	.probe = tx_isp_core_probe,
-	.remove = __exit_p(tx_isp_core_remove),
+	.remove = txx_remove_p(tx_isp_core_remove),
 	.driver = {
 		.name = TX_ISP_CORE_NAME,
 		.owner = THIS_MODULE,

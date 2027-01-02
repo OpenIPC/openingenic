@@ -379,7 +379,7 @@ static u32 tisp_par_need(unsigned int cmd, const struct tisp_par *par)
 			return TISP_NEED_AE | TISP_NEED_TUNING;
 		if (par->id == TISP_PAR_DATA_INFO && par->arg == TISP_DATA_AWB)
 			return TOP_BYPASS_AWB;
-		/* fall through */
+		fallthrough;
 	case TISP_IOC_SET_PAR:
 		return par->id < TISP_PAR_NUM ? need[par->id] : 0;
 	case TISP_IOC_SET_AE:

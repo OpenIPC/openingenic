@@ -10,6 +10,11 @@ ISP_DIR := t23-double
 endif
 
 ccflags-y := -DRELEASE -DUSER_BIT_32 -DKERNEL_BIT_32 -Wno-date-time -D_GNU_SOURCE
+# A kernel newer than the vendor's: replacements for its headers and for the calls that changed.  The A1 is done in its
+# own drivers.
+ifeq ($(filter 3 4,$(VERSION))$(filter a1,$(SOC)),)
+include $(src)/compat/Kbuild
+endif
 ccflags-y += -I$(src)/isp/$(ISP_DIR)/include
 ccflags-y += -I$(src)/audio/$(SOC)/oss3/include
 

@@ -1,5 +1,6 @@
 #ifndef __TXX_DRV_FUNCS_H__
 #define __TXX_DRV_FUNCS_H__
+#include <linux/version.h>
 #include <linux/mm.h>
 #include <linux/fs.h>
 #include <linux/clk.h>
@@ -306,6 +307,30 @@ void private_dma_sync_single_for_device(struct device *dev, dma_addr_t addr, siz
 					      enum dma_data_direction dir);
 struct net *private_get_init_net(void);
 void private_getrawmonotonic(struct timespec *ts);
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+/* remove() of the platform drivers */
+#define __txx_remove		__exit
+#define txx_remove_p(fn)	__exit_p(fn)
+/* the driver of an i2c device */
+#define txx_i2c_has_driver(client)	((client)->driver != NULL)
+#define txx_i2c_driver_owner(client)	((client)->driver->driver.owner)
+#define txx_fw_thread_prio(task)	do {} while (0)
+#else
+/* modpost does not accept exit code in a driver structure */
+#define __txx_remove
+#define txx_remove_p(fn)	(fn)
+#define txx_i2c_has_driver(client)	((client)->dev.driver != NULL)
+#define txx_i2c_driver_owner(client)	((client)->dev.driver->owner)
+/* the scheduler lets a woken thread wait longer than 3.10 did, and the events of the tuning were lost */
+#include <linux/sched.h>
+#define txx_fw_thread_prio(task)	sched_set_fifo_low(task)
+#endif
+
+/* older kernels do not have it */
+#ifndef fallthrough
+#define fallthrough	do {} while (0)
+#endif
 
 /* isp driver interface */
 void private_get_isp_priv_mem(unsigned int *phyaddr, unsigned int *size);

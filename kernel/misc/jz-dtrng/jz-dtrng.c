@@ -32,6 +32,9 @@
 #include <linux/fs.h>
 #include <linux/ioctl.h>
 #include <soc/base.h>
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
+#include <dt-bindings/interrupt-controller/mips-irq.h>
+#endif
 #if defined(CONFIG_SOC_T41)
 #include <dt-bindings/interrupt-controller/t41-irq.h>
 #elif defined(CONFIG_SOC_T40)
@@ -40,6 +43,10 @@
 #include <soc/irq.h>
 #endif
 #include "jz-dtrng.h"
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 #define SBUFF_SIZE		128
 #ifdef DEBUG
 #define dtrng_debug(format, ...) {printk(format, ## __VA_ARGS__);}
@@ -277,7 +284,7 @@ static int jz_dtrng_probe(struct platform_device *pdev)
 			dtrng_ope->res->end - dtrng_ope->res->start + 1,
 			pdev->name);
 	if (!dtrng_ope->res) {
-		dev_err(&pdev->dev, "failed to request regs memory region");
+		dev_err(&pdev->dev, "failed to request regs memory region\n");
 		ret = -EINVAL;
 		goto failed_req_region;
 	}
@@ -414,13 +421,18 @@ static void platform_dtrng_release(struct device *dev)
 static struct resource jz_dtrng_resources[] = {
 	[0] = {
 		.start  = DTRNG_IOBASE,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+		/* less than in the device tree: the kernel would forget that its own driver has the registers */
+		.end    = DTRNG_IOBASE + 0xb,
+#else
 		.end    = DTRNG_IOBASE + 0x20,
+#endif
 		.flags  = IORESOURCE_MEM,
 	},
 #if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 	[1] = {
-		.start  = IRQ_DTRNG+8,
-		.end    = IRQ_DTRNG+8,
+		.start  = IRQ_INTC_BASE + IRQ_DTRNG,
+		.end    = IRQ_INTC_BASE + IRQ_DTRNG,
 		.flags  = IORESOURCE_IRQ,
 	},
 #else

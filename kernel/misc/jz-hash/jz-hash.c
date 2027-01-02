@@ -32,13 +32,14 @@
 #include <linux/ioctl.h>
 #include <linux/miscdevice.h>
 #include <soc/base.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
+#if defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
+#include <dt-bindings/interrupt-controller/mips-irq.h>
 #ifdef CONFIG_SOC_T41
 #include <dt-bindings/interrupt-controller/t41-irq.h>
 #else
 #include <dt-bindings/interrupt-controller/t40-irq.h>
 #endif
-#define HASH_IRQ	(IRQ_HASH + 8)
+#define HASH_IRQ	(IRQ_INTC_BASE + IRQ_HASH)
 #define HASH_CLK	"gate_hash"
 #else
 #include <soc/irq.h>
@@ -46,6 +47,9 @@
 #define HASH_CLK	"hash"
 #endif
 #include "jz-hash.h"
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 
 #define HASH_TIMEOUT	msecs_to_jiffies(1000)
 #define HASH_MAX_WORDS	16

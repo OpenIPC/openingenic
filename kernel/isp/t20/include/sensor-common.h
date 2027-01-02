@@ -8,6 +8,7 @@
 #include <soc/gpio.h>
 
 #include "tx-isp-common.h"
+#include "tx-isp-sensor-ops.h"
 
 #define SENSOR_R_BLACK_LEVEL	0
 #define SENSOR_GR_BLACK_LEVEL	1

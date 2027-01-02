@@ -709,7 +709,7 @@ static int jxf32_reset(struct tx_isp_subdev *sd, int val)
 	return 0;
 }
 
-static int jxf32_detect(struct tx_isp_subdev *sd, unsigned int *ident)
+static int __maybe_unused jxf32_detect(struct tx_isp_subdev *sd, unsigned int *ident)
 {
 	unsigned char v;
 	int ret;

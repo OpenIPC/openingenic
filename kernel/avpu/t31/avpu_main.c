@@ -27,6 +27,7 @@
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
 #include <linux/resource.h>
+#include <linux/version.h>
 
 #include "avpu_ioctl.h"
 #include "avpu_alloc_ioctl.h"
@@ -56,6 +57,7 @@ struct flush_cache_info {
 	unsigned int	dir;
 };
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)	/* newer kernels take the device from the device tree */
 static void jz_avpu_release(struct device *dev)
 {
     return;
@@ -93,6 +95,7 @@ struct platform_device jz_avpu_irq_device = {					\
 	.num_resources  = ARRAY_SIZE(jz_avpu_irq_resources),			\
 	.resource       = jz_avpu_irq_resources,				\
 };
+#endif
 
 int channel_is_ready(struct avpu_codec_chan *chan)
 {
@@ -203,7 +206,7 @@ static int avpu_dma_mmap(struct file *filp, struct vm_area_struct *vma)
 		return ret;
 	}
 
-	vma->vm_flags |= VM_DONTEXPAND | VM_DONTDUMP;
+	avpu_vma_set_flags(vma, VM_DONTEXPAND | VM_DONTDUMP);
 
 	return 0;
 }
@@ -299,7 +302,7 @@ static int write_reg(struct avpu_codec_chan *chan, unsigned long arg)
 
 	if (copy_from_user(&reg, (struct avpu_reg *)arg, sizeof(struct avpu_reg)))
 		return -EFAULT;
-		avpu_dbg("Reg write: 0x%.4X: 0x%.8x\n", reg.id, reg.value);
+	avpu_dbg("Reg write: 0x%.4X: 0x%.8x\n", reg.id, reg.value);
 	if (reg.id == 0x8084 || reg.id == 0x8094)
 		avpu_dbg("Reg write: 0x%.4X: 0x%.8x\n", reg.id, reg.value);
 
@@ -337,7 +340,7 @@ static long jz_cmd_flush_cache(long arg)
 		return -EFAULT;
 	}
 
-	dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir);
+	ret = avpu_user_cache_sync(info.addr, info.len, info.dir);
 
 	return ret;
 }
@@ -492,7 +495,7 @@ int avpu_codec_probe(struct platform_device *pdev)
 	}
 
 #ifdef CONFIG_SOC_T41
-#ifdef CONFIG_KERNEL_4_4_94
+#ifndef CONFIG_KERNEL_3_10
 	codec->ahb1_gate = clk_get(&pdev->dev, "div_ispa");
 	if (IS_ERR(codec->ahb1_gate)) {
 		avpu_err("ahb1_gate get failed\n");
@@ -537,7 +540,7 @@ int avpu_codec_probe(struct platform_device *pdev)
 	clk_prepare_enable(codec->ahb1_gate);
 	clk_prepare_enable(codec->clk_gate);
 	clk_prepare_enable(codec->clk);
-#elif defined(CONFIG_KERNEL_3_10)
+#else
 	codec->ahb1_gate = clk_get(&pdev->dev, "cgu_ispa");
 	if (IS_ERR(codec->ahb1_gate)) {
 		avpu_err("ahb1_gate get failed\n");
@@ -696,12 +699,12 @@ int avpu_codec_remove(struct platform_device *pdev)
 	dev_t dev = MKDEV(avpu_codec_major, codec->minor);
 
 #ifdef CONFIG_SOC_T41
-#ifdef CONFIG_KERNEL_4_4_94
+#ifndef CONFIG_KERNEL_3_10
 	clk_disable_unprepare(codec->clk);
 	clk_disable_unprepare(codec->clk_gate);
 	clk_disable_unprepare(codec->clk_gate_ivdc);
 	clk_disable_unprepare(codec->ahb1_gate);
-#elif defined(CONFIG_KERNEL_3_10)
+#else
 	clk_disable(codec->clk);
 	clk_disable(codec->clk_gate);
 	clk_disable(codec->clk_gate_ivdc);
@@ -733,6 +736,7 @@ int avpu_codec_remove(struct platform_device *pdev)
 
 static const struct of_device_id avpu_codec_of_match[] = {
 	{ .compatible = "t31,avpu" },
+	{ .compatible = "ingenic,t31-avpu" },
 	{ /* sentinel */ },
 };
 
@@ -765,11 +769,13 @@ int avpu_module_init(void)
 {
 	int ret;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	ret = platform_device_register(&jz_avpu_irq_device);
 	if(ret){
 		printk("Failed to insmod t31 vpu driver!\n");
 		return ret;
 	}
+#endif
 
 	ret = platform_driver_register(&avpu_platform_driver);
 
@@ -779,7 +785,9 @@ int avpu_module_init(void)
 void avpu_module_deinit(void)
 {
 	platform_driver_unregister(&avpu_platform_driver);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 	platform_device_unregister(&jz_avpu_irq_device);
+#endif
 }
 
 static int __init avpu_codec_init(void)

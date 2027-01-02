@@ -1,6 +1,7 @@
 #ifndef _JZ_AUDIO_COMMON_H_
 #define _JZ_AUDIO_COMMON_H_
 
+#include "../../../../compat/audio.h"
 #include <linux/errno.h>
 #include <linux/err.h>
 #include <linux/dma-mapping.h>
@@ -88,6 +89,7 @@ struct audio_pipe {
 	spinlock_t pipe_lock;
 	volatile bool is_trans;
 	/* operation */
+	AUDIO_DMA_STATE
 	int (*init)(void *pipe);
 	int (*deinit)(void *pipe);
 	int (*ioctl)(void *pipe, unsigned int cmd, void *data);

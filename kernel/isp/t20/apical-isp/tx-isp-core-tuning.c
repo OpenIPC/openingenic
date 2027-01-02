@@ -3801,9 +3801,9 @@ static long image_tuning_vidioc_default(struct file *file, void *fh, bool valid_
 	switch(cmd){
 	case VIDIOC_DEFAULT_CMD_ISP_TUNING:
 		if(ctrl->dir == TX_ISP_PRIVATE_IOCTL_SET)
-			ret = v4l2_subdev_call(tuning->parent, core, s_ctrl, &ctrl->control);
+			ret = tx_isp_core_ctrl(tuning->parent, s_ctrl, &ctrl->control);
 		else
-			ret = v4l2_subdev_call(tuning->parent, core, g_ctrl, &ctrl->control);
+			ret = tx_isp_core_ctrl(tuning->parent, g_ctrl, &ctrl->control);
 		break;
 	default:
 		ret = -EPERM;
@@ -3825,7 +3825,7 @@ static inline int image_tuning_set_wb_ctrl(image_tuning_vdrv_t *tuning, struct v
 	}
 
 	control.id = ctrl->id;
-	return v4l2_subdev_call(tuning->parent, core, s_ctrl, &control);
+	return tx_isp_core_ctrl(tuning->parent, s_ctrl, &control);
 }
 
 static inline int image_tuning_set_ae_ctrl(image_tuning_vdrv_t *tuning, struct v4l2_ctrl *ctrl)
@@ -3839,7 +3839,7 @@ static inline int image_tuning_set_ae_ctrl(image_tuning_vdrv_t *tuning, struct v
 	}
 
 	control.id = ctrl->id;
-	return v4l2_subdev_call(tuning->parent, core, s_ctrl, &control);
+	return tx_isp_core_ctrl(tuning->parent, s_ctrl, &control);
 }
 
 static inline int image_tuning_set_af_ctrl(image_tuning_vdrv_t *tuning, struct v4l2_ctrl *ctrl)
@@ -3853,7 +3853,7 @@ static inline int image_tuning_set_af_ctrl(image_tuning_vdrv_t *tuning, struct v
 	}
 
 	control.id = ctrl->id;
-	return v4l2_subdev_call(tuning->parent, core, s_ctrl, &control);
+	return tx_isp_core_ctrl(tuning->parent, s_ctrl, &control);
 }
 
 static int image_tuning_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
@@ -3877,7 +3877,7 @@ static int image_tuning_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
 	switch (ctrl->id) {
 	case V4L2_CID_AUTO_N_PRESET_WHITE_BALANCE:
 	case IMAGE_TUNING_CID_CUSTOM_AF_MODE:
-		v4l2_subdev_call(tuning->parent, core, g_ctrl, &control);
+		tx_isp_core_ctrl(tuning->parent, g_ctrl, &control);
 		break;
 	default:
 		break;
@@ -3914,7 +3914,7 @@ static int image_tuning_s_ctrl(struct v4l2_ctrl *ctrl)
 	default:
 		control.id = ctrl->id;
 		control.value = (int)ctrl;
-		ret = v4l2_subdev_call(tuning->parent, core, s_ctrl, &control);
+		ret = tx_isp_core_ctrl(tuning->parent, s_ctrl, &control);
 		break;
 	}
 	return ret;
@@ -4253,7 +4253,14 @@ static int image_tuning_v4l2_open(struct file *file)
 		tuning->wdr_buffer_size = 0;
 	}
 
+#if TX_ISP_NEW_V4L2
+	/* V4L2 wants its own structure here */
+	ret = v4l2_fh_open(file);
+	if(ret)
+		return ret;
+#else
 	file->private_data = &tuning->fh;
+#endif
 	//	fh->prio = V4L2_PRIORITY_DEFAULT;
 	//	v4l2_prio_open(&camdev->prio, &tuning->fh.prio);
 
@@ -4275,6 +4282,9 @@ static int image_tuning_v4l2_close(struct file *file)
 {
 	image_tuning_vdrv_t *tuning = video_drvdata(file);
 
+#if TX_ISP_NEW_V4L2
+	v4l2_fh_release(file);
+#endif
 	if(atomic_read(&tuning->state) != TX_ISP_STATE_START){
 		return 0;
 	}
@@ -4297,6 +4307,9 @@ static struct video_device image_tuning_vdev = {
 	.release = video_device_release,
 	.fops = &image_tuning_v4l2_fops,
 	.ioctl_ops = &image_tuning_v4l2_ioctl_ops,
+#if TX_ISP_NEW_V4L2
+	.device_caps = V4L2_CAP_VIDEO_CAPTURE,
+#endif
 };
 
 struct video_device *tx_isp_image_tuning_device_register(struct v4l2_subdev *parent)
@@ -4429,7 +4442,9 @@ struct video_device *tx_isp_image_tuning_device_register(struct v4l2_subdev *par
 	/* vfd->debug = V4L2_DEBUG_IOCTL | V4L2_DEBUG_IOCTL_ARG; */
 	vfd->ctrl_handler = handler;
 
+#if !TX_ISP_NEW_V4L2
 	set_bit(V4L2_FL_USE_FH_PRIO, &(vfd->flags)); // add lately
+#endif
 
 	tuning->video = vfd;
 

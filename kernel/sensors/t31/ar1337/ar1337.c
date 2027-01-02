@@ -2921,7 +2921,7 @@ int AR1337_write(struct tx_isp_subdev *sd, uint16_t reg, uint16_t value)
 	return ret;
 }
 
-static int AR1337_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused AR1337_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char tmp;

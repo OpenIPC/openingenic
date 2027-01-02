@@ -339,7 +339,7 @@ static int init_dma_config(struct audio_pipe *pipe, enum dma_data_direction dire
 	spin_lock_init(&pipe->pipe_lock);
 
 	pipe->reservesize = PAGE_ALIGN(SND_DMIC_DMA_BUFFER_SIZE);
-	pipe->vaddr = dma_alloc_noncoherent(dev, pipe->reservesize, &pipe->paddr, GFP_KERNEL | GFP_DMA);
+	pipe->vaddr = audio_dma_alloc(dev, pipe->reservesize, &pipe->paddr);
 	if (NULL == pipe->vaddr) {
 		audio_err_print("failed to alloc dmic dma buffer.\n");
 		return -ENOMEM;
@@ -372,6 +372,8 @@ static void deinit_dma_config(struct ingenic_dmic *dmic, struct device *dev)
 
 		if (dmic->pipe->vaddr) {
 			audio_info_print("deinit dev = %p, size = %d, pipe->vaddr = %p, pipe->paddr = 0x%08x.\n", dev, dmic->pipe->reservesize, dmic->pipe->vaddr, dmic->pipe->paddr);
+			if (AUDIO_NEW_KERNEL)
+				audio_dma_free(dev, dmic->pipe->reservesize, dmic->pipe->vaddr, dmic->pipe->paddr);
 		}
 		dmic->pipe->vaddr = NULL;
 	}
@@ -472,6 +474,8 @@ static int ingenic_dmic_platform_probe(struct platform_device *pdev)
 		goto err_dmic_alloc_pipe;
 	}
 
+	if (AUDIO_NEW_KERNEL)	/* remove uses it */
+		spin_lock_init(&dmic->pipe_lock);
 	dmic_pipe->priv = dmic;
 	dmic->pipe = dmic_pipe;
 	dmic->dev = &pdev->dev;
@@ -521,10 +525,13 @@ static int ingenic_dmic_platform_probe(struct platform_device *pdev)
 
 	subdevs = pdev->dev.platform_data;
 	platform_driver_register(&ingenic_dmic_dma_driver);
+	audio_use_node(subdevs[0], "dmic");
 	platform_device_register(subdevs[0]);
 	platform_driver_register(&ingenic_dmic_dbus_driver);
+	audio_use_node(subdevs[1], "dmic");
 	platform_device_register(subdevs[1]);
 	platform_driver_register(&ingenic_dmic_fmtcov_driver);
+	audio_use_node(subdevs[2], "dmic");
 	platform_device_register(subdevs[2]);
 	if (0 != register_audio_pipe(dmic->pipe, AUDIO_ROUTE_DMIC_ID)) {
 		audio_err_print("failed to register dmic pipe.\n");
@@ -588,7 +595,8 @@ static int ingenic_dmic_platform_remove(struct platform_device *pdev)
 	kfree(dmic->info);
 	kfree(dmic->pipe);
 	devm_iounmap(&pdev->dev, dmic->io_base);
-	kfree(dmic);
+	if (!AUDIO_NEW_KERNEL)	/* it is from devm_kzalloc() */
+		kfree(dmic);
 	return 0;
 }
 
@@ -603,12 +611,12 @@ static int ingenic_dmic_resume(struct device *dev)
 {
 	return 0;
 }
-#endif
 
 static const struct dev_pm_ops ingenic_dmic_pm_ops = {
 	.suspend = ingenic_dmic_suspend,
 	.resume = ingenic_dmic_resume,
 };
+#endif
 
 struct platform_driver ingenic_dmic_platform_driver = {
 	.probe = ingenic_dmic_platform_probe,

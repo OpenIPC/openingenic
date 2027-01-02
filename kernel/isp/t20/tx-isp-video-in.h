@@ -1,6 +1,7 @@
 #ifndef __TX_ISP_SENSOR_H__
 #define __TX_ISP_SENSOR_H__
 #include <tx-isp-common.h>
+#include "tx-isp-v4l2.h"
 
 struct tx_isp_video_in_device {
 	struct v4l2_subdev sd;

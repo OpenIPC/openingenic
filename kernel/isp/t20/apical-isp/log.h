@@ -20,7 +20,7 @@ extern const char * const log_level[LOG_MAX];
 
 #define FILE (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
 
-int printk(const char *fmt,...);
+int (printk)(const char *fmt,...);
 
 #define LOG(level,fmt,...) if((level)<=FW_LOG_LEVEL) printk("%s: %s(%d) %s: " fmt "\n",FILE,__func__,__LINE__,log_level[level],##__VA_ARGS__)
 

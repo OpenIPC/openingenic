@@ -16,6 +16,10 @@
 #include <linux/slab.h>
 #include <linux/mutex.h>
 #include <linux/spi/spi.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 #include "ms419xx_spi_dev.h"
 
 #define SPIDEV_BUF_SIZE	8
@@ -131,6 +135,14 @@ static int jz_spidev_remove(struct spi_device *spi)
 	return 0;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+static void jz_spidev_remove_void(struct spi_device *spi)
+{
+	jz_spidev_remove(spi);
+}
+#define jz_spidev_remove jz_spidev_remove_void
+#endif
+
 static const struct spi_device_id jz_id_table[] = {
 	{
 		.name = "spidev",
@@ -150,8 +162,8 @@ static struct spi_driver jz_spidev_driver = {
 
 static struct spi_device *jz_spi_device;
 
-/* On T30 the board file of the kernel has to register the "spidev" device. */
-#ifndef CONFIG_SOC_T30
+/* On T30 the board file of the kernel has to register the "spidev" device. New kernels have no board files. */
+#if !defined(CONFIG_SOC_T30) || LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 static struct spi_board_info jz_spi_board_info[] = {
 	[0] = {
 		.modalias       = "spidev",

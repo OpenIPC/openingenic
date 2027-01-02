@@ -574,7 +574,7 @@ static int gc1034_write(struct tx_isp_subdev *sd, unsigned char reg, unsigned ch
 	return ret;
 }
 
-static int gc1034_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
+static int __maybe_unused gc1034_read_array(struct tx_isp_subdev *sd, struct regval_list *vals)
 {
 	int ret;
 	unsigned char val;

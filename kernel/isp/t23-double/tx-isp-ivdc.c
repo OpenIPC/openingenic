@@ -25,6 +25,7 @@
 #include "tx-isp-core.h"
 #include "tx-isp-ivdc.h"
 #include "tiziano-core.h"
+#include "../../compat/isp-clk.h"
 
 /* registers */
 #define IVDC_RESET		0x00
@@ -499,6 +500,8 @@ static int ivdc_link_setup(const struct tx_isp_subdev_pad *local,
 	return 0;
 }
 
+static struct clk *ivdc_clk;	/* on from activate to slake; clk_enable() may sleep: not under the spinlock */
+
 static int ivdc_activate_module(struct tx_isp_subdev *sd)
 {
 	struct tx_isp_ivdc_device *ivdc = IS_ERR_OR_NULL(sd) ? NULL : tx_isp_get_subdevdata(sd);
@@ -510,6 +513,7 @@ static int ivdc_activate_module(struct tx_isp_subdev *sd)
 	if (ivdc->state != TX_ISP_MODULE_SLAKE)
 		return 0;
 
+	ivdc_clk = isp_clk_hold("ivdc");
 	private_spin_lock_irqsave(&ivdc->slock, flags);
 	ivdc->state = TX_ISP_MODULE_ACTIVATE;
 	for (i = 0; i < sd->clk_num; i++)
@@ -522,6 +526,7 @@ static int ivdc_slake_module(struct tx_isp_subdev *sd)
 {
 	struct tx_isp_ivdc_device *ivdc = IS_ERR_OR_NULL(sd) ? NULL : tx_isp_get_subdevdata(sd);
 	unsigned long flags = 0;
+	struct clk *isp_clk;
 	int i;
 
 	if (IS_ERR_OR_NULL(ivdc))
@@ -529,13 +534,18 @@ static int ivdc_slake_module(struct tx_isp_subdev *sd)
 	if (ivdc->state == TX_ISP_MODULE_SLAKE)
 		return 0;
 
-	if (ivdc->state > TX_ISP_MODULE_DEINIT)
+	if (ivdc->state > TX_ISP_MODULE_DEINIT) {
+		isp_clk = isp_clk_hold("isp");	/* the core has turned it off */
 		ivdc_core_ops_init(sd, 0);
+		isp_clk_release(isp_clk);
+	}
 	private_spin_lock_irqsave(&ivdc->slock, flags);
 	ivdc->state = TX_ISP_MODULE_SLAKE;
 	for (i = sd->clk_num - 1; i >= 0; i--)
 		private_clk_disable(sd->clks[i]);
 	private_spin_unlock_irqrestore(&ivdc->slock, flags);
+	isp_clk_release(ivdc_clk);
+	ivdc_clk = NULL;
 	return 0;
 }
 
@@ -568,6 +578,7 @@ static int tx_isp_ivdc_show(struct seq_file *m, void *v)
 	struct tx_isp_subdev *sd = m->private;
 	struct tx_isp_ivdc_device *ivdc = tx_isp_get_subdevdata(sd);
 	unsigned int lines;
+	struct clk *clk;
 
 	/* the clocks are the platform's to give, and it gives none */
 	if (vb_time && sd->clk_num > 2) {
@@ -598,7 +609,9 @@ static int tx_isp_ivdc_show(struct seq_file *m, void *v)
 	private_seq_printf(m, " VPU1 Half End               : %d\n", ivdc_int_count[INT_VPU1_HALF_END]);
 	private_seq_printf(m, " ISP Frame Start             : %d\n", ivdc_int_count[INT_ISP_FRM_START]);
 	private_seq_printf(m, " ISP Frame Done              : %d\n", ivdc_int_count[INT_ISP_FRM_DONE]);
+	clk = isp_clk_hold("ivdc");
 	lines = tx_isp_sd_readl(sd, IVDC_MAX_DDR_LINE);
+	isp_clk_release(clk);
 	private_seq_printf(m, " IVDC Y Max ddr line         : %d\n", lines & 0x7fff);
 	private_seq_printf(m, " IVDC UV Max ddr line        : %d\n", lines >> 16 & 0x7fff);
 	private_seq_printf(m, " help:\n");

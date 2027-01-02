@@ -22,6 +22,7 @@
 #include "include/tx-isp-common.h"
 #include "tx-isp-ivdc.h"
 #include "tx-isp-videobuf.h"
+#include "../../compat/isp-clk.h"
 
 /* registers */
 #define IVDC_RESET		0x00
@@ -461,9 +462,11 @@ static int ivdc_activate_module(struct tx_isp_subdev *sd)
 
 	private_spin_lock_irqsave(&ivdc->slock, flags);
 	ivdc->state = TX_ISP_MODULE_ACTIVATE;
+	private_spin_unlock_irqrestore(&ivdc->slock, flags);
+
+	/* outside of the spinlock, since it may sleep */
 	for (i = 0; i < sd->clk_num; i++)
 		private_clk_prepare_enable(sd->clks[i]);
-	private_spin_unlock_irqrestore(&ivdc->slock, flags);
 	return 0;
 }
 
@@ -483,9 +486,9 @@ static int ivdc_slake_module(struct tx_isp_subdev *sd)
 		ivdc_core_ops_init(sd, &init);
 	private_spin_lock_irqsave(&ivdc->slock, flags);
 	ivdc->state = TX_ISP_MODULE_SLAKE;
+	private_spin_unlock_irqrestore(&ivdc->slock, flags);
 	for (i = sd->clk_num - 1; i >= 0; i--)
 		private_clk_disable_unprepare(sd->clks[i]);
-	private_spin_unlock_irqrestore(&ivdc->slock, flags);
 	return 0;
 }
 
@@ -678,6 +681,7 @@ static ssize_t proc_ivdc_writel(struct file *file, const char __user *buffer, si
 	struct seq_file *m = file->private_data;
 	struct tx_isp_subdev *sd = m->private;
 	char *cmd = ivdc_cmd_buf;
+	struct clk *gate, *bus;
 	ssize_t ret = count;
 	unsigned int mode;
 
@@ -698,8 +702,12 @@ static ssize_t proc_ivdc_writel(struct file *file, const char __user *buffer, si
 	cmd[count] = '\0';	/* was missing */
 
 	if (!strncmp(cmd, "snapyuv", 7)) {
+		gate = isp_clk_hold("ivdc");
+		bus = isp_clk_hold("ispa");
 		if (ivdc_snap_yuv(sd, m))
 			ret = -1;
+		isp_clk_release(bus);
+		isp_clk_release(gate);
 	} else if (!strncmp(cmd, "set_msca_ivdc", 13)) {
 		ivdc_vb_type = IVDC_VB_FRAME_START;
 	} else if (!strncmp(cmd, "ivdc_vb_cnt", 11)) {

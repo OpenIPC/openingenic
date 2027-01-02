@@ -28,7 +28,8 @@ interfaces of the originals, so they can take their place.
 | T41 | 2 cores, 1.0 to 1.4 GHz | 3840x2160 at 20 fps | H.265, H.264, JPEG | 64 to 256 MB built in, or external | neural network unit (1.2 TOPS), SIMD512, RISC-V core |
 | A1 | 2 cores, 1.4 GHz | decodes 3840x2160 at 90 fps | H.265, H.264, JPEG | built in or external | for video recorders: neural network unit (1.4 TOPS), HDMI, VGA, SATA |
 
-The figures are Ingenic's maximum; versions of a chip (the letters after the
+The figures are Ingenic's maximum, those of T10 and T21 come from press and
+shop texts; versions of a chip (the letters after the
 number, as in T31L or T31X) differ in clock, memory and features. All cores are
 Ingenic's XBurst, which is MIPS.
 

@@ -128,7 +128,7 @@ TXispPrivParamManage* load_tx_isp_parameters(struct tx_isp_sensor_attribute *att
 	}
 
 	/* read file */
-	inode = file->f_dentry->d_inode;
+	inode = file->f_path.dentry->d_inode;
 	fsize = inode->i_size;
 	old_fs = get_fs();
 	set_fs(KERNEL_DS);

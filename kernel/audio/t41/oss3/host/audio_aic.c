@@ -393,7 +393,7 @@ static int pipe_request_dma(struct audio_pipe *pipe, struct device *dev)
 		pipe->reservesize = PAGE_ALIGN(SND_DSP_DMA_BUFFER_SIZE);
 	else
 		pipe->reservesize = PAGE_ALIGN(samplerate/100*MAX_SAMPLE_BYTES*MAX_SAMPLE_CHANNEL*FRAGMENT_CNT);
-	pipe->vaddr = dma_alloc_noncoherent(dev, pipe->reservesize, &pipe->paddr, GFP_KERNEL | GFP_DMA);
+	pipe->vaddr = audio_dma_alloc(dev, pipe->reservesize, &pipe->paddr);
 	if (NULL == pipe->vaddr) {
 		audio_err_print("failed to alloc dma buffer.\n");
 		return -ENOMEM;
@@ -405,20 +405,20 @@ static int pipe_request_dma(struct audio_pipe *pipe, struct device *dev)
 	pipe->is_trans = false;
 	spin_unlock_irqrestore(&pipe->pipe_lock, lock_flags);
 
-	pipe->dma_chan = dma_request_channel(mask, dma_chan_filter, (void*)pipe);
+	pipe->dma_chan = audio_dma_request(pipe, dev, mask, dma_chan_filter);
 	if (NULL == pipe->dma_chan) {
 		audio_err_print("dma channel request failed.\n");
 		ret = -ENXIO;
 		goto failed_request_channel;
 	}
-	dmaengine_slave_config(pipe->dma_chan, &pipe->dma_config);
+	audio_dma_config(pipe);
 
 	audio_info_print("init dev = %p, size = %d, pipe->vaddr = %p, pipe->paddr = 0x%08x.\n", dev, pipe->reservesize, pipe->vaddr, pipe->paddr);
 
 	return 0;
 
 failed_request_channel:
-	dmam_free_noncoherent(dev, pipe->reservesize, pipe->vaddr, pipe->paddr);
+	audio_dma_free(dev, pipe->reservesize, pipe->vaddr, pipe->paddr);
 	pipe->vaddr = NULL;
 
 	return ret;
@@ -443,7 +443,7 @@ static void pipe_release_dma(struct audio_aic_device *aic, struct device *dev)
 
 		if (aic->mic_pipe->vaddr) {
 			audio_info_print("deinit dev = %p, size = %d, dp->vaddr = %p, dp->paddr = 0x%08x.\n", dev, aic->mic_pipe->reservesize, aic->mic_pipe->vaddr, aic->mic_pipe->paddr);
-			dmam_free_noncoherent(dev, aic->mic_pipe->reservesize, aic->mic_pipe->vaddr, aic->mic_pipe->paddr);
+			audio_dma_free(dev, aic->mic_pipe->reservesize, aic->mic_pipe->vaddr, aic->mic_pipe->paddr);
 		}
 		aic->mic_pipe->vaddr = NULL;
 		dma_release_channel(aic->mic_pipe->dma_chan);
@@ -460,7 +460,7 @@ static void pipe_release_dma(struct audio_aic_device *aic, struct device *dev)
 
 		if (aic->spk_pipe->vaddr) {
 			audio_info_print("deinit dev = %p, size = %d, dp->vaddr = %p, dp->paddr = 0x%08x.\n", dev, aic->spk_pipe->reservesize, aic->spk_pipe->vaddr, aic->spk_pipe->paddr);
-			dmam_free_noncoherent(dev, aic->spk_pipe->reservesize, aic->spk_pipe->vaddr, aic->spk_pipe->paddr);
+			audio_dma_free(dev, aic->spk_pipe->reservesize, aic->spk_pipe->vaddr, aic->spk_pipe->paddr);
 		}
 		aic->spk_pipe->vaddr = NULL;
 		dma_release_channel(aic->spk_pipe->dma_chan);
@@ -477,7 +477,7 @@ static void pipe_release_dma(struct audio_aic_device *aic, struct device *dev)
 
 		if (aic->aec_pipe->vaddr) {
 			audio_info_print("deinit dev = %p, size = %d, dp->vaddr = %p, dp->paddr = 0x%08x.\n", dev, aic->aec_pipe->reservesize, aic->aec_pipe->vaddr, aic->aec_pipe->paddr);
-			dmam_free_noncoherent(dev, aic->aec_pipe->reservesize, aic->aec_pipe->vaddr, aic->aec_pipe->paddr);
+			audio_dma_free(dev, aic->aec_pipe->reservesize, aic->aec_pipe->vaddr, aic->aec_pipe->paddr);
 		}
 		aic->aec_pipe->vaddr = NULL;
 		dma_release_channel(aic->aec_pipe->dma_chan);
@@ -2008,8 +2008,13 @@ static int audio_aic_probe(struct platform_device *pdev)
 	} else {
 		codec_device = pdev->dev.platform_data;
 		platform_driver_register(&audio_codec_driver);
+		audio_use_node(codec_device, "codec");
 		platform_device_register(codec_device);
 		codec_type = INNER_CODEC;
+	}
+	if (!aic->livingcodec) {
+		audio_err_print("no codec came up.\n");
+		goto err_no_codec;
 	}
 	//enable clk
 #ifdef CONFIG_KERNEL_4_4_94
@@ -2132,6 +2137,21 @@ static int audio_aic_probe(struct platform_device *pdev)
 failed_register_aec_pipe:
 failed_register_spk_pipe:
 failed_register_amic_pipe:
+err_no_codec:
+	if (aic->incodec)
+		inner_codec_release(aic->incodec);
+	if (INNER_CODEC == codec_type) {
+		platform_device_unregister(codec_device);
+		platform_driver_unregister(&audio_codec_driver);
+	}
+	if (aic->codec_file)
+		proc_remove(aic->codec_file);
+	if (aic->codec_dir)
+		proc_remove(aic->codec_dir);
+	clk_disable_unprepare(aic->aic_clock);
+#ifdef CONFIG_KERNEL_3_10
+	clk_put(aic->aic_clock);
+#endif
 #ifdef CONFIG_KERNEL_4_4_94
 err_get_aic_clk:
 	devm_clk_put(&pdev->dev, aic->mic_clock);
@@ -2166,6 +2186,8 @@ err_aic_ioremap:
 	release_mem_region(aic->res->start, resource_size(aic->res));
 err_req_mem_region:
 err_get_resource:
+	platform_set_drvdata(pdev, NULL);
+	globe_aic = NULL;
 	kfree(aic);
 	return -1;
 }
@@ -2219,13 +2241,16 @@ static int __exit audio_aic_remove(struct platform_device *pdev)
 	kfree(aic->codec_mic_info);
 	kfree(aic->codec_spk_info);
 	kfree(aic->codec_aec_info);
-	kfree(aic);
+	if (!AUDIO_NEW_KERNEL)	/* too early, aic is still read below */
+		kfree(aic);
 
 	if (NULL != globe_aic->codec_file)
 		proc_remove(globe_aic->codec_file);
 	if (NULL != globe_aic->codec_dir)
 		proc_remove(globe_aic->codec_dir);
 	globe_aic = NULL;
+	if (AUDIO_NEW_KERNEL)
+		kfree(aic);
 
 	return 0;
 }

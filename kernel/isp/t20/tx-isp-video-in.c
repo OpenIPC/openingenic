@@ -72,7 +72,7 @@ static long subdev_core_ops_register_sensor(struct tx_isp_video_in_device *vi, v
 	sensor = (struct tx_isp_sensor *)v4l2_get_subdev_hostdata(sd);
 	sensor->info = *info;
 
-	ret = v4l2_subdev_call(sd, core, g_chip_ident, NULL);
+	ret = tx_isp_sensor_ident(sd);
 	if(ret != ISP_SUCCESS){
 		if(info->cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
 			struct i2c_client *client = v4l2_get_subdevdata(sd);
@@ -538,7 +538,7 @@ int register_tx_isp_video_in_device(void *pdata, struct v4l2_device *v4l2_dev)
 	pads[TX_ISP_PAD_LINK].flags = MEDIA_PAD_FL_SINK;
 
 	me->ops = &video_in_media_ops;
-	ret = media_entity_init(me, TX_ISP_PADS_NUM, pads, 0);
+	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads, MEDIA_ENT_F_PROC_VIDEO_ISP);
 	if (ret < 0){
 		v4l2_err(v4l2_dev, "Failed to allocate sensor device\n");
 		ret = -ISP_ERROR;

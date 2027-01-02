@@ -287,12 +287,12 @@ static long frame_channel_vidioc_get_fmt(struct tx_isp_frame_channel *chan, unsi
  * __fill_v4l2_buffer() - fill in a struct v4l2_buffer with information to be
  * returned to userspace
  */
-static void __fill_v4l2_buffer(struct fs_vb2_buffer *vb, struct v4l2_buffer *b)
+static void __fill_v4l2_buffer(struct fs_vb2_buffer *vb, fs_v4l2_buffer *b)
 {
 	struct fs_vb2_queue *q = vb->vb2_queue;
 
 	/* Copy back data such as timestamp, flags, etc. */
-	memcpy(b, &vb->v4l2_buf, offsetof(struct v4l2_buffer, m));
+	memcpy(b, &vb->v4l2_buf, offsetof(fs_v4l2_buffer, m));
 	b->reserved2 = vb->v4l2_buf.reserved2;
 	b->reserved = vb->v4l2_buf.reserved;
 
@@ -309,7 +309,7 @@ static void __fill_v4l2_buffer(struct fs_vb2_buffer *vb, struct v4l2_buffer *b)
 		break;
 	case FS_VB2_BUF_STATE_ERROR:
 		b->flags |= V4L2_BUF_FLAG_ERROR;
-		/* fall through */
+		fallthrough;
 	case FS_VB2_BUF_STATE_DONE:
 		b->flags |= V4L2_BUF_FLAG_DONE;
 		break;
@@ -325,7 +325,7 @@ static void __fill_v4l2_buffer(struct fs_vb2_buffer *vb, struct v4l2_buffer *b)
  * v4l2_buffer by the userspace. The caller has already verified that struct
  * v4l2_buffer has a valid number of planes.
  */
-static inline void __fill_vb2_buffer(struct fs_vb2_buffer *vb, const struct v4l2_buffer *b)
+static inline void __fill_vb2_buffer(struct fs_vb2_buffer *vb, const fs_v4l2_buffer *b)
 {
 	vb->v4l2_buf.m.userptr = b->m.userptr;
 	vb->v4l2_buf.length	= b->length;
@@ -523,7 +523,7 @@ static int frame_channel_reqbufs(struct tx_isp_frame_channel *chan, unsigned lon
 }
 
 
-static int __buf_prepare(struct fs_vb2_buffer *vb, const struct v4l2_buffer *b)
+static int __buf_prepare(struct fs_vb2_buffer *vb, const fs_v4l2_buffer *b)
 {
 	struct frame_channel_video_buffer *buf = vb_to_video_buffer(vb);
 	dma_addr_t addr = 0;
@@ -585,7 +585,7 @@ static int frame_channel_vb2_qbuf(struct tx_isp_frame_channel *chan, unsigned lo
 {
 	struct fs_vb2_queue *q = NULL;
 	struct fs_vb2_buffer *vb;
-	struct v4l2_buffer buf;
+	fs_v4l2_buffer buf;
 	unsigned long flags = 0;
 	int ret = 0;
 
@@ -708,7 +708,7 @@ unlock:
  * A signal does not end the wait, unless it kills the process: libimp does not
  * expect that.
  */
-static int __vb2_get_done_vb(struct fs_vb2_queue *q, struct v4l2_buffer *buf)
+static int __vb2_get_done_vb(struct fs_vb2_queue *q, fs_v4l2_buffer *buf)
 {
 	struct tx_isp_frame_channel *chan = vbq_to_frame_chan(q);
 	struct fs_vb2_buffer *vb;
@@ -763,7 +763,7 @@ static int __vb2_get_done_vb(struct fs_vb2_queue *q, struct v4l2_buffer *buf)
 static int frame_channel_vb2_dqbuf(struct tx_isp_frame_channel *chan, unsigned long arg)
 {
 	struct fs_vb2_queue *q = NULL;
-	struct v4l2_buffer buf;
+	fs_v4l2_buffer buf;
 	int ret = 0;
 
 	if(IS_ERR_OR_NULL(chan)){
@@ -817,7 +817,7 @@ static long frame_channel_vb2_querybuf(struct tx_isp_frame_channel *chan, unsign
 {
 	struct fs_vb2_queue *q = NULL;
 	struct fs_vb2_buffer *vb;
-	struct v4l2_buffer buf;
+	fs_v4l2_buffer buf;
 	long ret = 0;
 
 	if(IS_ERR_OR_NULL(chan)){
@@ -1134,7 +1134,7 @@ static long frame_channel_unlocked_ioctl(struct file *file, unsigned int cmd, un
 	struct tx_isp_frame_channel *chan = IS_ERR_OR_NULL(mdev) ? NULL : miscdev_to_frame_chan(mdev);
 	long ret = ISP_SUCCESS;
 	/* no channel: nothing to lock, each command refuses it by itself */
-	bool waits = cmd == VIDIOC_DQBUF || cmd == VIDIOC_DEFAULT_CMD_LISTEN_BUF || !chan;
+	bool waits = cmd == FS_VIDIOC_DQBUF || cmd == VIDIOC_DEFAULT_CMD_LISTEN_BUF || !chan;
 
 	/* one at a time, but for those that wait for a frame */
 	if(!waits)
@@ -1152,13 +1152,13 @@ static long frame_channel_unlocked_ioctl(struct file *file, unsigned int cmd, un
 		case VIDIOC_REQBUFS:
 			ret = frame_channel_reqbufs(chan, arg);
 			break;
-		case VIDIOC_QUERYBUF:
+		case FS_VIDIOC_QUERYBUF:
 			ret = frame_channel_vb2_querybuf(chan, arg);
 			break;
-		case VIDIOC_QBUF:
+		case FS_VIDIOC_QBUF:
 			ret = frame_channel_vb2_qbuf(chan, arg);
 			break;
-		case VIDIOC_DQBUF:
+		case FS_VIDIOC_DQBUF:
 			ret = frame_channel_vb2_dqbuf(chan, arg);
 			break;
 		case VIDIOC_STREAMON:
@@ -1444,7 +1444,7 @@ static int tx_isp_fs_probe(struct platform_device *pdev)
 
 	/* shared with libimp and the ISP core */
 	BUILD_BUG_ON(sizeof(struct frame_image_format) != 76);
-	BUILD_BUG_ON(sizeof(struct v4l2_buffer) != 68);
+	BUILD_BUG_ON(sizeof(fs_v4l2_buffer) != 68);
 	BUILD_BUG_ON(sizeof(struct frame_channel_buffer) != 24);
 	BUILD_BUG_ON(offsetof(struct frame_channel_video_buffer, buf) -
 		     offsetof(struct frame_channel_video_buffer, vb.buf_state) != 28);
@@ -1495,7 +1495,7 @@ exit:
 	return ret;
 }
 
-static int __exit tx_isp_fs_remove(struct platform_device *pdev)
+static int __txx_remove tx_isp_fs_remove(struct platform_device *pdev)
 {
 	struct tx_isp_module *module = private_platform_get_drvdata(pdev);
 	struct tx_isp_subdev *sd = module_to_subdev(module);
@@ -1513,7 +1513,7 @@ static int __exit tx_isp_fs_remove(struct platform_device *pdev)
 
 struct platform_driver tx_isp_fs_driver = {
 	.probe = tx_isp_fs_probe,
-	.remove = __exit_p(tx_isp_fs_remove),
+	.remove = txx_remove_p(tx_isp_fs_remove),
 	.driver = {
 		.name = TX_ISP_FS_NAME,
 		.owner = THIS_MODULE,

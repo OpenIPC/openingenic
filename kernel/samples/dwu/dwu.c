@@ -32,11 +32,16 @@
 #include <linux/miscdevice.h>
 #include <linux/completion.h>
 #include <soc/base.h>
+#include <dt-bindings/interrupt-controller/mips-irq.h>
 #include <dt-bindings/interrupt-controller/t40-irq.h>
 #include "jz_dwu.h"
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc.h"
+#endif
 
 /* the first 8 interrupts are the processor's own */
-#define DWU_IRQ		(IRQ_DDR_DWU + 8)
+#define DWU_IRQ		(IRQ_INTC_BASE + IRQ_DDR_DWU)
 
 static const struct dwu_reg_struct jz_dwu_regs_name[] = {
 	{"DWU_CTRL", DWU_CTRL},

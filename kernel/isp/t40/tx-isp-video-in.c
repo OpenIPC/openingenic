@@ -787,7 +787,7 @@ static int tx_isp_vin_probe(struct platform_device *pdev)
 	struct tx_isp_device_descriptor *desc = NULL;
 	int i, ret = 0;
 
-	BUILD_BUG_ON(sizeof(*vin) != 0x160);
+	BUILD_BUG_ON_LAYOUT(sizeof(*vin) != 0x160);
 	vin = (struct tx_isp_vin_device *)private_kmalloc(sizeof(*vin), GFP_KERNEL);
 	if(!vin){
 		ISP_ERROR("Failed to allocate sensor subdev\n");

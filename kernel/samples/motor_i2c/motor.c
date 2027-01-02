@@ -15,6 +15,10 @@
 #include <linux/mfd/jz_tcu.h>
 #include <soc/gpio.h>
 #include "motor.h"
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+#include "../../compat/misc_tcu.h"
+#endif
 
 #define DEV_ADDR (0x20>>1)	/* address of the MS32006; the I2C core wants it without the read/write bit */
 
@@ -386,7 +390,7 @@ static int tcu_probe(struct platform_device *pdev)
 		return -ENXIO;
 	}
 
-	tcu_chn = cell->platform_data;
+	tcu_chn = (void *)cell->platform_data;
 	if (!tcu_chn) {
 		dev_err(&pdev->dev, "No cell->platform_data\n");
 		return -ENXIO;

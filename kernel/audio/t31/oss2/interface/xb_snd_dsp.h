@@ -10,6 +10,7 @@
 #ifndef __XB_SND_DSP_H__
 #define __XB_SND_DSP_H__
 
+#include "../../../../compat/audio.h"
 #include <linux/dmaengine.h>
 #include <linux/wait.h>
 #include <linux/scatterlist.h>
@@ -317,6 +318,7 @@ struct dsp_route_attr {
 #define SND_DSP_PIPE_OBJECT_CNT 16
 #define SND_DSP_PIPE_DAM2IO_CNT 5
 struct dsp_pipe {
+	AUDIO_DMA_STATE
 	dsp_state_t pipe_state;
 	struct dsp_endpoints *dsp;
 
