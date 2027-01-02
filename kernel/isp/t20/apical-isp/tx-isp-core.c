@@ -23,7 +23,6 @@
 #include "sensor_drv.h"
 #include <apical-isp/apical_firmware_config.h>
 #include "tx-isp-core-tuning.h"
-#include "../../../compat/isp-writer.h"
 
 #if ISP_HAS_CONNECTION_DEBUG
 #include "apical_cmd_interface.h"
@@ -272,10 +271,15 @@ static int isp_enable_dma_transfer(struct tx_isp_frame_channel *chan, int onoff)
 	return 0;
 }
 
-/* the channels that are on and have had no buffer yet, see compat/isp-writer.h */
+/*
+ * The channels that are on and have had no buffer yet.  The start-up table of the
+ * core leaves the addresses of some other board in the banks of the DMA writers,
+ * 0 for CbCr: a writer that starts before a bank has a buffer puts a picture
+ * there, over the kernel.
+ */
 static bool writer_waits[ISP_MAX_OUTPUT_VIDEOS];
 
-static __always_inline void isp_start_writer(struct tx_isp_frame_channel *chan, unsigned int base, unsigned int format)
+static void isp_start_writer(struct tx_isp_frame_channel *chan, unsigned int base, unsigned int format)
 {
 	unsigned int primary;
 
@@ -359,7 +363,7 @@ static int isp_configure_base_addr(struct tx_isp_core_device *core)
 	for(index = 0; index < ISP_MAX_OUTPUT_VIDEOS; index++){
 		chan = &(core->chans[index]);
 		if(chan->state == TX_ISP_STATE_RUN){
-			if(ISP_BANKS_FIRST && writer_waits[index] && isp_fill_first_banks(core, chan)){
+			if(writer_waits[index] && isp_fill_first_banks(core, chan)){
 				writer_waits[index] = false;
 				isp_start_writer(chan, 0xb00 + 0x100 * index, chan->video.attr.output.fmt.pix.pixelformat);
 			}
@@ -1537,7 +1541,7 @@ static int isp_core_frame_channel_streamon(struct tx_isp_core_device *core, int 
 
 	chan->usingbanks = vdev->reqbufs > ISP_DMA_WRITE_MAXBASE_NUM ? ISP_DMA_WRITE_MAXBASE_NUM : vdev->reqbufs;
 
-	if(ISP_BANKS_FIRST && !isp_fill_first_banks(core, chan))
+	if(!isp_fill_first_banks(core, chan))
 		writer_waits[chan->video.index] = true;
 	else
 		isp_start_writer(chan, base, output->fmt.pix.pixelformat);
@@ -1593,8 +1597,7 @@ static int isp_core_frame_channel_streamoff(struct tx_isp_core_device *core, int
 	}
 	spin_unlock_irqrestore(&chan->slock, flags);
 
-	if(ISP_BANKS_FIRST)
-		writer_waits[vdev->index] = false;	/* the interrupt must not start it again */
+	writer_waits[vdev->index] = false;	/* the interrupt must not start it again */
 	switch(output->fmt.pix.pixelformat){
 		case V4L2_PIX_FMT_NV12:
 		case V4L2_PIX_FMT_NV21:

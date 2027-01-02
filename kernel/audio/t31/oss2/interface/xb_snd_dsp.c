@@ -2349,40 +2349,32 @@ static inline int dmic_copy_to_user(struct dsp_pipe *dp, struct task_node *node)
 }
 #endif
 /*
- * The work below looks at is_trans and then waits for the mutex. Meanwhile the stream can be stopped, which clears the
- * list of fragments, or started again with fewer of them. The vendor's kernels keep the code they had.
+ * The work below looks at is_trans and then waits for the mutex.  Meanwhile the
+ * stream can be stopped, which clears the list of fragments, or started again
+ * with fewer of them: look again with the mutex held.
  */
-static inline bool dsp_pipe_runs(struct dsp_pipe *dp, unsigned int index)
-{
-	return dp->is_trans && index < dp->fragment_cnt;
-}
-
-static inline bool dsp_lock_pipe(struct dsp_pipe *dp, unsigned int index)
+static bool dsp_lock_pipe(struct dsp_pipe *dp, unsigned int index)
 {
 	mutex_lock(&dp->mutex);
-	if (!AUDIO_NEW_KERNEL || dsp_pipe_runs(dp, index))
+	if(dp->is_trans && index < dp->fragment_cnt)
 		return true;
 	mutex_unlock(&dp->mutex);
 	return false;
 }
 
 /* the speaker's fragments, while the mutex of the microphone is held */
-static inline bool dsp_lock_second_pipe(struct dsp_pipe *dp, unsigned int index)
+#if AUDIO_NEW_KERNEL
+static bool dsp_lock_second_pipe(struct dsp_pipe *dp, unsigned int index)
 {
-	if (!AUDIO_NEW_KERNEL)
-		return true;
 	mutex_lock_nested(&dp->mutex, SINGLE_DEPTH_NESTING);
-	if (dsp_pipe_runs(dp, index))
+	if (dp->is_trans && index < dp->fragment_cnt)
 		return true;
 	mutex_unlock(&dp->mutex);
 	return false;
 }
-
-static inline void dsp_unlock_second_pipe(struct dsp_pipe *dp)
-{
-	if (AUDIO_NEW_KERNEL)
-		mutex_unlock(&dp->mutex);
-}
+#else
+#define dsp_lock_second_pipe dsp_lock_pipe
+#endif
 
 #ifndef CONFIG_JZ_TS_DMIC
 static void dsp_workqueue_handle(struct work_struct *work)
@@ -2529,7 +2521,7 @@ static void dsp_workqueue_handle(struct work_struct *work)
 				/*dpi->dma_tracer = aec_sfrag->index;*/
 				if(aec_sfrag->index != ai_current_index)
 					printk(KERN_ERR"error:aec %d, ai %d sd %d\n", aec_sfrag->index, ai_current_index, aec_efrag->index);
-				dsp_unlock_second_pipe(dpo);
+				mutex_unlock(&dpo->mutex);
 		}
 #endif
 
@@ -2728,11 +2720,10 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 
 	loop_cnt0 = 0;
 	/* copy dmic and aec to user */
-	if(dp_dmic && dp_dmic->is_trans && dp_dmic->pipe_state == SND_DSP_STATE_RUN){
-		mutex_lock(&dp_dmic->mutex);
+	if(dp_dmic && dp_dmic->is_trans && dp_dmic->pipe_state == SND_DSP_STATE_RUN && dsp_lock_pipe(dp_dmic, dmic_current_index)){
 #if (defined(CONFIG_SOC_T30) || defined(CONFIG_SOC_T31) || defined(CONFIG_SOC_C100))
 		/* sync aec data */
-		if(dp_dmic->aec_enable && dpo->is_trans){
+		if(dp_dmic->aec_enable && dpo->is_trans && dsp_lock_second_pipe(dpo, ao_current_index)){
 				ao_start = dpo->dma_tracer;
 				ao_sfrag = &dpo->fragments[ao_start];
 				aec_start = dp_dmic->dma_tracer;
@@ -2781,6 +2772,7 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 
 				if(aec_sfrag->index != dmic_current_index)
 					printk(KERN_ERR"error:aec %d, ai %d sd %d\n", aec_sfrag->index, dmic_current_index, aec_efrag->index);
+				mutex_unlock(&dpo->mutex);
 		}
 #endif
 
