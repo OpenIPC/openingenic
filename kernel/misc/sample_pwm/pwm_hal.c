@@ -117,6 +117,9 @@ struct pwm_lookup jz_pwm_lookup[] = {
 };
 #endif
 
+/* the channel was taken from its driver, a program has to know; what else it says was never passed on */
+#define pwm_gone(ret) ((ret) == -ENODEV ? -ENODEV : 0)
+
 struct pwm_ioctl_t {
 	int index;
 	int duty;
@@ -234,7 +237,7 @@ static long pwm_jz_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 				break;
 			}
 			gpwm->pwm_device_t[id]->duty = pwm_ioctl.duty;
-			pwm_config(gpwm->pwm_device_t[id]->pwm_device, gpwm->pwm_device_t[id]->duty, gpwm->pwm_device_t[id]->period);
+			ret = pwm_gone(pwm_config(gpwm->pwm_device_t[id]->pwm_device, gpwm->pwm_device_t[id]->duty, gpwm->pwm_device_t[id]->period));
 
 			break;
 		case PWM_ENABLE:
@@ -257,10 +260,14 @@ static long pwm_jz_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			else
 				pwm_set_polarity(gpwm->pwm_device_t[id]->pwm_device, PWM_POLARITY_NORMAL);
 
-			pwm_enable(gpwm->pwm_device_t[id]->pwm_device);
+			ret = pwm_gone(pwm_enable(gpwm->pwm_device_t[id]->pwm_device));
+			if(ret) {
+				dev_err(gpwm->dev, "pwm%d is gone !\n", id);
+				break;
+			}
 			gpwm->pwm_device_t[id]->enabled = 1;
 
-			pwm_config(gpwm->pwm_device_t[id]->pwm_device, gpwm->pwm_device_t[id]->duty, gpwm->pwm_device_t[id]->period);
+			ret = pwm_gone(pwm_config(gpwm->pwm_device_t[id]->pwm_device, gpwm->pwm_device_t[id]->duty, gpwm->pwm_device_t[id]->period));
 			break;
 		case PWM_DISABLE:
 			id = (int)arg;
