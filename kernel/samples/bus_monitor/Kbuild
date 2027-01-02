@@ -2,8 +2,10 @@
 ifeq ($(CONFIG_SOC_T40),y)
 BUS_MONITOR_DIR := samples/bus_monitor/t40
 endif
-ifeq ($(CONFIG_SOC_T41)$(filter-out 3,$(VERSION)),y$(filter-out 3,$(VERSION)))
+ifeq ($(CONFIG_SOC_T41),y)
+ifneq ($(VERSION),3)
 BUS_MONITOR_DIR := samples/bus_monitor/t41
+endif
 endif
 
 ifneq ($(BUS_MONITOR_DIR),)
