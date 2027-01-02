@@ -538,7 +538,7 @@ int register_tx_isp_video_in_device(void *pdata, struct v4l2_device *v4l2_dev)
 	pads[TX_ISP_PAD_LINK].flags = MEDIA_PAD_FL_SINK;
 
 	me->ops = &video_in_media_ops;
-	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads);
+	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads, MEDIA_ENT_F_PROC_VIDEO_ISP);
 	if (ret < 0){
 		v4l2_err(v4l2_dev, "Failed to allocate sensor device\n");
 		ret = -ISP_ERROR;

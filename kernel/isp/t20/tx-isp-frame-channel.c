@@ -342,6 +342,11 @@ static int frame_channel_vidioc_querycap(struct file *file, void  *priv,
 	strlcpy(cap->bus_info, vdev->parent->v4l2_dev->name, sizeof(cap->bus_info));
 	cap->version = 0x00000001;
 	cap->capabilities = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
+#if TX_ISP_NEW_V4L2
+	/* what the core adds where it gives out the call itself */
+	cap->device_caps = video_devdata(file)->device_caps;
+	cap->capabilities |= cap->device_caps | V4L2_CAP_DEVICE_CAPS;
+#endif
 	return 0;
 }
 /**

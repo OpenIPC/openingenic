@@ -503,7 +503,7 @@ int register_tx_isp_vic_device(struct platform_device *pdev, struct v4l2_device 
 
 	me->ops = &vic_media_ops;
 //	me->parent = v4l2_dev->mdev;
-	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads);
+	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads, MEDIA_ENT_F_PROC_VIDEO_ISP);
 	if (ret < 0){
 		v4l2_err(v4l2_dev, "Failed to init media entity!\n");
 		ret = -ISP_ERROR;

@@ -54,9 +54,9 @@ static inline void tx_isp_vb_stamp(tx_isp_vb_t *vb, unsigned int *frames)
 	vb->sequence = (*frames)++;
 }
 
-static inline int tx_isp_entity_init(struct media_entity *me, u16 num, struct media_pad *pads)
+static inline int tx_isp_entity_init(struct media_entity *me, u16 num, struct media_pad *pads, u32 function)
 {
-	me->function = MEDIA_ENT_F_PROC_VIDEO_ISP;
+	me->function = function;
 	return media_entity_pads_init(me, num, pads);
 }
 
@@ -125,7 +125,7 @@ static inline void tx_isp_vb_stamp(tx_isp_vb_t *vb, unsigned int *frames)
 #define tx_isp_graph_unlock(mdev)		mutex_unlock(&(mdev)->graph_mutex)
 #define tx_isp_media_init(mdev)
 #define tx_isp_media_cleanup(mdev)
-#define tx_isp_entity_init(me, num, pads)	media_entity_init(me, num, pads, 0)
+#define tx_isp_entity_init(me, num, pads, function)	media_entity_init(me, num, pads, 0)
 #define tx_isp_core_ctrl(sd, op, ctrl)		v4l2_subdev_call(sd, core, op, ctrl)
 #define tx_isp_s_stream(sd, enable)		v4l2_subdev_call(sd, video, s_stream, enable)
 #endif

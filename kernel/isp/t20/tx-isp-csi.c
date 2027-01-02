@@ -531,7 +531,7 @@ int register_tx_isp_csi_device(struct platform_device *pdev, struct v4l2_device 
 
 	me->ops = &csi_media_ops;
 //	me->parent = v4l2_dev->mdev;
-	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads);
+	ret = tx_isp_entity_init(me, TX_ISP_PADS_NUM, pads, MEDIA_ENT_F_VID_IF_BRIDGE);
 	if (ret < 0){
 		v4l2_err(v4l2_dev, "Failed to init media entity!\n");
 		ret = -ISP_ERROR;
