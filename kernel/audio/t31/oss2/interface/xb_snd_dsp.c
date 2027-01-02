@@ -2358,14 +2358,18 @@ static inline int dmic_copy_to_user(struct dsp_pipe *dp, struct task_node *node)
  * stream can be stopped, which clears the list of fragments, or started again
  * with fewer of them: look again with the mutex held.
  */
-static bool dsp_lock_pipe(struct dsp_pipe *dp, unsigned int index)
+static bool __dsp_lock_pipe(struct dsp_pipe *dp, unsigned int index, unsigned int subclass)
 {
-	mutex_lock(&dp->mutex);
+	mutex_lock_nested(&dp->mutex, subclass);
 	if(dp->is_trans && index < dp->fragment_cnt)
 		return true;
 	mutex_unlock(&dp->mutex);
 	return false;
 }
+
+#define dsp_lock_pipe(dp, index)	__dsp_lock_pipe(dp, index, 0)
+/* the speaker's fragments, while the mutex of the microphone is held */
+#define dsp_lock_second_pipe(dp, index)	__dsp_lock_pipe(dp, index, SINGLE_DEPTH_NESTING)
 
 #ifndef CONFIG_JZ_TS_DMIC
 static void dsp_workqueue_handle(struct work_struct *work)
@@ -2466,7 +2470,7 @@ static void dsp_workqueue_handle(struct work_struct *work)
 	if(dpi->is_trans && dpi->pipe_state == SND_DSP_STATE_RUN && dsp_lock_pipe(dpi, ai_current_index)){
 #if (!defined(CONFIG_SOC_T21) && !defined(CONFIG_SOC_T31) && !defined(CONFIG_SOC_C100))
 		/* sync aec data */
-		if(dpi->aec_enable && dpo->is_trans && dsp_lock_pipe(dpo, ao_current_index)){
+		if(dpi->aec_enable && dpo->is_trans && dsp_lock_second_pipe(dpo, ao_current_index)){
 				/* ao enable */
 				ao_start = dpo->dma_tracer;
 				ao_sfrag = &dpo->fragments[ao_start];
@@ -2721,7 +2725,7 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 	if(dp_dmic && dp_dmic->is_trans && dp_dmic->pipe_state == SND_DSP_STATE_RUN && dsp_lock_pipe(dp_dmic, dmic_current_index)){
 #if (defined(CONFIG_SOC_T30) || defined(CONFIG_SOC_T31) || defined(CONFIG_SOC_C100))
 		/* sync aec data */
-		if(dp_dmic->aec_enable && dpo->is_trans && dsp_lock_pipe(dpo, ao_current_index)){
+		if(dp_dmic->aec_enable && dpo->is_trans && dsp_lock_second_pipe(dpo, ao_current_index)){
 				ao_start = dpo->dma_tracer;
 				ao_sfrag = &dpo->fragments[ao_start];
 				aec_start = dp_dmic->dma_tracer;
