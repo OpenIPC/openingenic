@@ -34,7 +34,7 @@ isptune load colour.txt
 | `gamma_rgb_lut_saddr` | the brightness curve, 129 points up to 4095; a lower start gives more contrast |
 | `ae_at_list` | the brightness that exposure aims at, from bright scenes to dark |
 | `awb_*` | white balance |
-| `bcsh_ccmmatrix_d`, `_t`, `_a` | colour matrix for daylight, mixed light and lamps, rows red, green, blue; 1024 is 1.0, and a negative number is written as 16384 minus it |
+| `bcsh_ccmmatrix_d`, `_t`, `_a` | colour matrix for daylight, mixed light and lamps, rows red, green, blue; 1024 is 1.0, and for a negative number add 16384 to it: -1024 is 15360 |
 | `bcsh_smin*`, `bcsh_smax*` | saturation, 1024 is 1.0 |
 | `sdns_*`, `mdns_*` | noise reduction: in one frame, and over time |
 | `y_sp_*`, `dmsc_*` | sharpening, demosaicing |
@@ -47,11 +47,18 @@ bright light, the last for the dark.
 - A change goes to the set in use, day or night. When the camera switches
   between them, changes that were not saved are gone from the picture, but they
   stay in the list, `/tmp/isptune.txt`.
-- After `save`, go back to the firmware's file with
-  `cp /rom/etc/sensor/<sensor>-t31.bin /etc/sensor/`.
-- Measured values, such as `ae_result` or `awb_ct`, can be read but not set.
-- The black level (`gb_blc_*`) is left alone: the driver has it in other units
-  than the file.
+- Restart the video program after `save`. Until then the driver goes back to
+  the tuning of its start when day and night change; `reset` brings the saved
+  one back.
+- To go back to the firmware's file, use
+  `cp /rom/etc/sensor/<sensor>-t31.bin /etc/sensor/` and restart the camera.
+- Some arrays can be read but not changed, and `load` leaves them out with a
+  message: measured values such as `ae_result` or `awb_ct`, the black level
+  (`gb_blc_*`), which the driver has in other units than the file, and five
+  `mdns_*` arrays on cameras whose driver saves memory (`isp_memopt=1`).
+- The driver sets switches 0, 1, 3, 19, 23 and 25 to 30 of `top_bypass` itself.
+- If the camera's tuning file is not `/etc/sensor/<sensor>-t31.bin`, give its
+  path to `save` and `reset`.
 
 ## Building
 
