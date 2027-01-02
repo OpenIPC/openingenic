@@ -93,6 +93,7 @@ static unsigned int nna_user_to_phys(unsigned long addr)
 }
 
 #define NNA_USER_TO_PHYS(vaddr, paddr) ((paddr) = (typeof(paddr))nna_user_to_phys(vaddr))
+#define NNA_NO_PHYS(paddr) (!(paddr))
 
 /* mappings of this driver may repeat the memory, so look at every page */
 static int nna_cache_sync(unsigned long addr, size_t len, int dir)
@@ -118,6 +119,7 @@ static int nna_cache_sync(unsigned long addr, size_t len, int dir)
 #else
 #define NNA_RESERVE_PAGES 1
 #define NNA_USER_TO_PHYS NNADMA_VA_2_PA
+#define NNA_NO_PHYS(paddr) 0	/* nothing here tells a wrong address */
 
 #define NNA_CPU_SETUP(cp0_status) \
     __asm__ volatile (" li   $t8, 0xffffffff \n" \
@@ -392,7 +394,7 @@ long soc_nna_flushcache(struct soc_nna *pnna, long usr_arg)
     return 0;
 }
 
-static void soc_nna_analysis_des(struct soc_nna *pnna, unsigned int st_idx, unsigned int cmd_cnt, nna_dma_cmd_t *d_va_cmd, nna_dma_des_info_t *des_info)
+static int soc_nna_analysis_des(struct soc_nna *pnna, unsigned int st_idx, unsigned int cmd_cnt, nna_dma_cmd_t *d_va_cmd, nna_dma_des_info_t *des_info)
 {
     int i = 0, j = 0;
     int c64kcnt = 0;
@@ -410,6 +412,8 @@ static void soc_nna_analysis_des(struct soc_nna *pnna, unsigned int st_idx, unsi
         NNA_USER_TO_PHYS(pcmd->d_va_st_addr, d_pa_st_addr);
         NNA_USER_TO_PHYS(pcmd->o_va_st_addr, o_pa_st_addr);
         NNA_USER_TO_PHYS(pcmd->o_va_mlc_addr, o_pa_mlc_addr);
+        if (NNA_NO_PHYS(d_pa_st_addr) || NNA_NO_PHYS(o_pa_st_addr) || NNA_NO_PHYS(o_pa_mlc_addr))
+            return -EFAULT;
         o_pa_mlc_end_addr = o_pa_mlc_addr + pcmd->o_mlc_bytes;
 
         for (j = 0; j < c64kcnt; j++) {
@@ -453,6 +457,8 @@ static void soc_nna_analysis_des(struct soc_nna *pnna, unsigned int st_idx, unsi
             chain_st_idx = i + 1;
         }
     }
+
+    return 0;
 }
 
 static void soc_nna_update_des(struct soc_nna *pnna, unsigned int *d_va_chn, des_gen_result_t *des_rslt)
@@ -514,13 +520,24 @@ long soc_nna_setup_des(struct soc_nna *pnna, long usr_arg)
     mutex_lock(&pnna->mlock);
 
     NNA_USER_TO_PHYS((unsigned long)cmd_set.d_va_cmd, d_pa_cmd);      //convert user space vaddr to paddr
+    if (NNA_NO_PHYS(d_pa_cmd)) {
+        ret = -EFAULT;
+        goto err_addr;
+    }
     d_va_cmd = phys_to_virt((unsigned long)d_pa_cmd);               //map paddr to kernel space vaddr to be used by kernel
 
     NNA_USER_TO_PHYS((unsigned long)cmd_set.d_va_chn, d_pa_chn);      //convert user space vaddr to paddr
+    if (NNA_NO_PHYS(d_pa_chn)) {
+        ret = -EFAULT;
+        goto err_addr;
+    }
     d_va_chn = phys_to_virt((unsigned long)d_pa_chn);               //map paddr to kernel space vaddr to be used by kernel
 
-    soc_nna_analysis_des(pnna, cmd_set.rd_cmd_st_idx, cmd_set.rd_cmd_cnt, d_va_cmd, &(pnna->des_info[0]));
-    soc_nna_analysis_des(pnna, cmd_set.wr_cmd_st_idx, cmd_set.wr_cmd_cnt, d_va_cmd + cmd_set.rd_cmd_cnt, &(pnna->des_info[1]));
+    ret = soc_nna_analysis_des(pnna, cmd_set.rd_cmd_st_idx, cmd_set.rd_cmd_cnt, d_va_cmd, &(pnna->des_info[0]));
+    if (!ret)
+        ret = soc_nna_analysis_des(pnna, cmd_set.wr_cmd_st_idx, cmd_set.wr_cmd_cnt, d_va_cmd + cmd_set.rd_cmd_cnt, &(pnna->des_info[1]));
+    if (ret)
+        goto err_addr;
 
     soc_nna_update_des(pnna, d_va_chn, &cmd_set.des_rslt);
     mutex_unlock(&pnna->mlock);
@@ -533,6 +550,8 @@ long soc_nna_setup_des(struct soc_nna *pnna, long usr_arg)
 
     return 0;
 
+err_addr:
+    mutex_unlock(&pnna->mlock);
 err_copy_to_user:
 err_copy_from_user:
     return ret;
