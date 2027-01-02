@@ -2353,6 +2353,24 @@ static inline int dmic_copy_to_user(struct dsp_pipe *dp, struct task_node *node)
 	return node->dmic_size;
 }
 #endif
+/*
+ * The work below looks at is_trans and then waits for the mutex.  Meanwhile the
+ * stream can be stopped, which clears the list of fragments, or started again
+ * with fewer of them: look again with the mutex held.
+ */
+static bool __dsp_lock_pipe(struct dsp_pipe *dp, unsigned int index, unsigned int subclass)
+{
+	mutex_lock_nested(&dp->mutex, subclass);
+	if(dp->is_trans && index < dp->fragment_cnt)
+		return true;
+	mutex_unlock(&dp->mutex);
+	return false;
+}
+
+#define dsp_lock_pipe(dp, index)	__dsp_lock_pipe(dp, index, 0)
+/* the speaker's fragments, while the mutex of the microphone is held */
+#define dsp_lock_second_pipe(dp, index)	__dsp_lock_pipe(dp, index, SINGLE_DEPTH_NESTING)
+
 #ifndef CONFIG_JZ_TS_DMIC
 static void dsp_workqueue_handle(struct work_struct *work)
 {
@@ -2428,8 +2446,7 @@ static void dsp_workqueue_handle(struct work_struct *work)
 	spin_unlock_irqrestore(&dpi->pipe_lock, lock_flags);
 
 	/* update ao data */
-	if(dpo && dpo->is_trans){
-		mutex_lock(&dpo->mutex);
+	if(dpo && dpo->is_trans && dsp_lock_pipe(dpo, ao_current_index)){
 		ao_copy_loop = 0;
 		ao_dmaaddr_sync_ioaddr(dpo, ao_current_index);
 		while(!list_empty(&dpo->tasklist)){
@@ -2450,11 +2467,10 @@ static void dsp_workqueue_handle(struct work_struct *work)
 
 	loop_cnt0 = 0;
 	/* copy ai and aec to user */
-	if(dpi->is_trans && dpi->pipe_state == SND_DSP_STATE_RUN){
-		mutex_lock(&dpi->mutex);
+	if(dpi->is_trans && dpi->pipe_state == SND_DSP_STATE_RUN && dsp_lock_pipe(dpi, ai_current_index)){
 #if (!defined(CONFIG_SOC_T21) && !defined(CONFIG_SOC_T31) && !defined(CONFIG_SOC_C100))
 		/* sync aec data */
-		if(dpi->aec_enable && dpo->is_trans){
+		if(dpi->aec_enable && dpo->is_trans && dsp_lock_second_pipe(dpo, ao_current_index)){
 				/* ao enable */
 				ao_start = dpo->dma_tracer;
 				ao_sfrag = &dpo->fragments[ao_start];
@@ -2503,6 +2519,7 @@ static void dsp_workqueue_handle(struct work_struct *work)
 				/*dpi->dma_tracer = aec_sfrag->index;*/
 				if(aec_sfrag->index != ai_current_index)
 					printk(KERN_ERR"error:aec %d, ai %d sd %d\n", aec_sfrag->index, ai_current_index, aec_efrag->index);
+				mutex_unlock(&dpo->mutex);
 		}
 #endif
 
@@ -2535,8 +2552,7 @@ static void dsp_workqueue_handle(struct work_struct *work)
 
 	loop_cnt0 = 0;
 	/* sync ao dma_tracer and clear ao data */
-	if(dpo->is_trans && dpo->pipe_state == SND_DSP_STATE_RUN){
-		mutex_lock(&dpo->mutex);
+	if(dpo->is_trans && dpo->pipe_state == SND_DSP_STATE_RUN && dsp_lock_pipe(dpo, ao_current_index)){
 		if(dpo->flush_enable){
 			memset(dpo->vaddr, 0, dpo->buffersize);
 			dma_sync_single_for_device(NULL, dpo->paddr, dpo->buffersize, DMA_TO_DEVICE);
@@ -2655,8 +2671,7 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 	spin_unlock_irqrestore(&dp_dmic->pipe_lock, lock_flags);
 
 	/* update ao data */
-	if(dpo && dpo->is_trans){
-		mutex_lock(&dpo->mutex);
+	if(dpo && dpo->is_trans && dsp_lock_pipe(dpo, ao_current_index)){
 		ao_copy_loop = 0;
 		ao_dmaaddr_sync_ioaddr(dpo, ao_current_index);
 		while(!list_empty(&dpo->tasklist)){
@@ -2678,8 +2693,7 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 #if (defined(CONFIG_SOC_T31) || defined(CONFIG_SOC_C100))
 	loop_cnt0 = 0;
 	/* copy ai and aec to user */
-	if(dpi->is_trans && dpi->pipe_state == SND_DSP_STATE_RUN){
-		mutex_lock(&dpi->mutex);
+	if(dpi->is_trans && dpi->pipe_state == SND_DSP_STATE_RUN && dsp_lock_pipe(dpi, ai_current_index)){
 
 		dpi->dma_tracer = dpi->fragments[ai_current_index].index;
 		dp_aec->dma_tracer = dpi->dma_tracer;
@@ -2708,11 +2722,10 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 
 	loop_cnt0 = 0;
 	/* copy dmic and aec to user */
-	if(dp_dmic && dp_dmic->is_trans && dp_dmic->pipe_state == SND_DSP_STATE_RUN){
-		mutex_lock(&dp_dmic->mutex);
+	if(dp_dmic && dp_dmic->is_trans && dp_dmic->pipe_state == SND_DSP_STATE_RUN && dsp_lock_pipe(dp_dmic, dmic_current_index)){
 #if (defined(CONFIG_SOC_T30) || defined(CONFIG_SOC_T31) || defined(CONFIG_SOC_C100))
 		/* sync aec data */
-		if(dp_dmic->aec_enable && dpo->is_trans){
+		if(dp_dmic->aec_enable && dpo->is_trans && dsp_lock_second_pipe(dpo, ao_current_index)){
 				ao_start = dpo->dma_tracer;
 				ao_sfrag = &dpo->fragments[ao_start];
 				aec_start = dp_dmic->dma_tracer;
@@ -2761,6 +2774,7 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 
 				if(aec_sfrag->index != dmic_current_index)
 					printk(KERN_ERR"error:aec %d, ai %d sd %d\n", aec_sfrag->index, dmic_current_index, aec_efrag->index);
+				mutex_unlock(&dpo->mutex);
 		}
 #endif
 
@@ -2788,8 +2802,7 @@ static void dsp_dmic_workqueue_handle(struct work_struct *work)
 
 	loop_cnt0 = 0;
 	/* sync ao dma_tracer and clear ao data */
-	if(dpo->is_trans && dpo->pipe_state == SND_DSP_STATE_RUN){
-		mutex_lock(&dpo->mutex);
+	if(dpo->is_trans && dpo->pipe_state == SND_DSP_STATE_RUN && dsp_lock_pipe(dpo, ao_current_index)){
 		if(dpo->flush_enable){
 			memset(dpo->vaddr, 0, dpo->buffersize);
 			dma_sync_single_for_device(NULL, dpo->paddr, dpo->buffersize, DMA_TO_DEVICE);

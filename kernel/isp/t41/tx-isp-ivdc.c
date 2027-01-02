@@ -461,9 +461,11 @@ static int ivdc_activate_module(struct tx_isp_subdev *sd)
 
 	private_spin_lock_irqsave(&ivdc->slock, flags);
 	ivdc->state = TX_ISP_MODULE_ACTIVATE;
+	private_spin_unlock_irqrestore(&ivdc->slock, flags);
+
+	/* outside of the spinlock, since it may sleep */
 	for (i = 0; i < sd->clk_num; i++)
 		private_clk_prepare_enable(sd->clks[i]);
-	private_spin_unlock_irqrestore(&ivdc->slock, flags);
 	return 0;
 }
 
@@ -483,9 +485,9 @@ static int ivdc_slake_module(struct tx_isp_subdev *sd)
 		ivdc_core_ops_init(sd, &init);
 	private_spin_lock_irqsave(&ivdc->slock, flags);
 	ivdc->state = TX_ISP_MODULE_SLAKE;
+	private_spin_unlock_irqrestore(&ivdc->slock, flags);
 	for (i = sd->clk_num - 1; i >= 0; i--)
 		private_clk_disable_unprepare(sd->clks[i]);
-	private_spin_unlock_irqrestore(&ivdc->slock, flags);
 	return 0;
 }
 
